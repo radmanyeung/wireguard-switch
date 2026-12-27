@@ -5,6 +5,17 @@ Windows GUI tool to manage split tunnel for domain rules + software rules with W
 An Apple Silicon macOS release is also available for tunnel control, domain
 routes, and network monitoring.
 
+## What's new in v0.5.0 (Profiles, Latency Probe & NE Evaluation)
+
+- **Multi-profile manager & live switching**: Customize display names, region
+  tags, and favorites without copying `.conf` contents or keys. Switch profiles
+  from the Dashboard or Menu Bar (single prompt on macOS).
+- **Endpoint latency probing & Connect Fastest**: Non-privileged median ICMP
+  probing selects the fastest reachable server without exposing endpoint IPs.
+- **macOS Network Extension evaluation**: Documents `WireGuardKit` /
+  `NEPacketTunnelProvider` feasibility and security tradeoffs in
+  `docs/design/macos-network-extension-evaluation.md`.
+
 ## What's new in v0.4.0 (Network Stability & Mac In-App Updates)
 
 - **Wake & network-change self-healing**: Automatically checks AI `/32` routes

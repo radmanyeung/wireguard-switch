@@ -16,6 +16,9 @@ public sealed class SharedTrayMenuController : IDisposable
     private readonly NativeMenuItem connectItem;
     private readonly NativeMenuItem healRoutesItem;
     private readonly NativeMenuItem applyPendingItem;
+    private readonly NativeMenuItem profilesSubMenuItem;
+    private readonly NativeMenu profilesSubMenu;
+    private readonly NativeMenuItem connectFastestItem;
     private readonly NativeMenuItem openDashboardItem;
     private readonly NativeMenuItem quitItem;
     private readonly Dictionary<string, NativeMenuItem> serviceItems = new(StringComparer.OrdinalIgnoreCase);
@@ -39,6 +42,14 @@ public sealed class SharedTrayMenuController : IDisposable
         applyPendingItem = new NativeMenuItem("Apply Pending Changes") { IsVisible = false };
         applyPendingItem.Click += (_, _) => viewModel.ApplyPendingChangesCommand.Execute(null);
 
+        profilesSubMenu = new NativeMenu();
+        profilesSubMenuItem = new NativeMenuItem("Switch VPN Profile")
+        {
+            Menu = profilesSubMenu
+        };
+        connectFastestItem = new NativeMenuItem("Connect Fastest");
+        connectFastestItem.Click += (_, _) => viewModel.ConnectFastestProfileCommand.Execute(null);
+
         openDashboardItem = new NativeMenuItem("Open Dashboard");
         openDashboardItem.Click += (_, _) => viewModel.LifecycleController?.ShowMainWindow();
 
@@ -58,6 +69,9 @@ public sealed class SharedTrayMenuController : IDisposable
         menu.Items.Add(connectItem);
         menu.Items.Add(healRoutesItem);
         menu.Items.Add(applyPendingItem);
+        menu.Items.Add(new NativeMenuItemSeparator());
+        menu.Items.Add(profilesSubMenuItem);
+        menu.Items.Add(connectFastestItem);
         menu.Items.Add(new NativeMenuItemSeparator());
 
         foreach (var service in AiServiceCatalog.All)
@@ -122,7 +136,10 @@ public sealed class SharedTrayMenuController : IDisposable
                 trayIcon.Icon = TrayIconBitmapFactory.CreateForState(state);
             }
 
-            statusItem.Header = $"{viewModel.HeroStatusTitle} · {viewModel.TrayTailscaleSummary}";
+            var nodeSuffix = viewModel.HasActiveProfileBanner
+                ? $" · [{viewModel.ActiveProfileRegionTag}] {viewModel.ActiveProfileDisplayName}"
+                : string.Empty;
+            statusItem.Header = $"{viewModel.HeroStatusTitle}{nodeSuffix} · {viewModel.TrayTailscaleSummary}";
             trafficItem.Header = $"{viewModel.VpnDownText}  {viewModel.VpnUpText}  |  {viewModel.PingText}";
             connectItem.Header = viewModel.PrimaryActionButtonText;
 
@@ -131,6 +148,10 @@ public sealed class SharedTrayMenuController : IDisposable
 
             applyPendingItem.IsVisible = viewModel.HasPendingChanges;
             applyPendingItem.Header = viewModel.TrayApplyBatchText;
+
+            profilesSubMenuItem.Header = viewModel.Text.Get("tray.switch_profile");
+            connectFastestItem.Header = viewModel.Text.Get("tray.connect_fastest");
+            RebuildProfilesSubMenu();
 
             openDashboardItem.Header = viewModel.Text.OpenDashboard;
             quitItem.Header = viewModel.Text.QuitRestore;
@@ -149,5 +170,35 @@ public sealed class SharedTrayMenuController : IDisposable
         {
             updatingMenu = false;
         }
+    }
+
+    private void RebuildProfilesSubMenu()
+    {
+        profilesSubMenu.Items.Clear();
+        var activePath = viewModel.SelectedConfig?.Path;
+        foreach (var profile in viewModel.ConfigOptions.Take(8))
+        {
+            var path = profile.Path;
+            var label = string.IsNullOrWhiteSpace(profile.LatencyBadgeText) || profile.LatencyBadgeText == "--"
+                ? $"[{profile.RegionTag}] {profile.DisplayName}"
+                : $"[{profile.RegionTag}] {profile.DisplayName} ({profile.LatencyBadgeText})";
+            var item = new NativeMenuItem(label)
+            {
+                ToggleType = NativeMenuItemToggleType.CheckBox,
+                IsChecked = string.Equals(path, activePath, StringComparison.OrdinalIgnoreCase)
+            };
+            item.Click += (_, _) =>
+            {
+                if (updatingMenu)
+                {
+                    return;
+                }
+
+                viewModel.SwitchOrSelectProfileFromTray(path);
+            };
+            profilesSubMenu.Items.Add(item);
+        }
+
+        profilesSubMenuItem.IsVisible = profilesSubMenu.Items.Count > 0;
     }
 }

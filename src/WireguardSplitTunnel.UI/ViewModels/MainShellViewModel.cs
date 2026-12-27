@@ -12,9 +12,97 @@ using WireguardSplitTunnel.UI.Abstractions;
 
 namespace WireguardSplitTunnel.UI.ViewModels;
 
-public sealed record ConfigOptionViewModel(string Path, string DisplayName, string ShortPath)
+public sealed record ConfigOptionViewModel(
+    string Path,
+    string DisplayName,
+    string ShortPath,
+    string RegionTag = "VPN",
+    string LatencyBadgeText = "--",
+    bool IsFavorite = false)
 {
     public override string ToString() => DisplayName;
+}
+
+public sealed class ProfileManagerRowViewModel : ViewModelBase
+{
+    private readonly Action<string, string?, string?, bool> onChanged;
+    private string displayName;
+    private string regionTag;
+    private bool isFavorite;
+    private string latencyText;
+    private bool suppressCallbacks;
+
+    public ProfileManagerRowViewModel(
+        ResolvedTunnelProfile profile,
+        string latencyText,
+        Action<string, string?, string?, bool> onChanged)
+    {
+        ConfigPath = profile.ConfigPath;
+        FileStem = profile.TunnelName;
+        displayName = profile.EffectiveDisplayName;
+        regionTag = profile.RegionTag;
+        isFavorite = profile.IsFavorite;
+        this.latencyText = latencyText;
+        this.onChanged = onChanged;
+    }
+
+    public string ConfigPath { get; }
+    public string FileStem { get; }
+
+    public bool IsFavorite
+    {
+        get => isFavorite;
+        set
+        {
+            if (SetProperty(ref isFavorite, value) && !suppressCallbacks)
+            {
+                onChanged(ConfigPath, displayName, regionTag, value);
+            }
+        }
+    }
+
+    public string DisplayName
+    {
+        get => displayName;
+        set
+        {
+            if (SetProperty(ref displayName, value) && !suppressCallbacks)
+            {
+                onChanged(ConfigPath, value, regionTag, isFavorite);
+            }
+        }
+    }
+
+    public string RegionTag
+    {
+        get => regionTag;
+        set
+        {
+            if (SetProperty(ref regionTag, value) && !suppressCallbacks)
+            {
+                onChanged(ConfigPath, displayName, value, isFavorite);
+            }
+        }
+    }
+
+    public string LatencyText
+    {
+        get => latencyText;
+        private set => SetProperty(ref latencyText, value);
+    }
+
+    public void UpdateLatencyText(string text)
+    {
+        suppressCallbacks = true;
+        try
+        {
+            LatencyText = text;
+        }
+        finally
+        {
+            suppressCallbacks = false;
+        }
+    }
 }
 
 public sealed record LanguageOptionViewModel(string Code, string DisplayName)
@@ -337,6 +425,14 @@ public sealed class MainShellViewModel : ViewModelBase, IDisposable
     private bool driftCheckBusy;
     private bool healInProgress;
     private bool installUpdateBusy;
+    private bool isProbingLatency;
+    private bool switchingProfile;
+    private string? activeConnectedConfigPath;
+    private string latencyProbingStatusText = string.Empty;
+    private string latencySummaryHeaderText = string.Empty;
+    private string latencyTopFastestText = string.Empty;
+    private bool hasLatencySummary;
+    private bool hasReachableLatencyResults;
     private bool networkChangeHooked;
     private IReadOnlyList<NetworkActivityRow> lastMonitorRows = [];
     private int selectedTabIndex;
@@ -412,6 +508,7 @@ public sealed class MainShellViewModel : ViewModelBase, IDisposable
         selectedRefreshInterval = RefreshIntervals.FirstOrDefault(o => o.Minutes == appState.RouteRefreshMinutes) ?? RefreshIntervals[1];
 
         ConfigOptions = [];
+        ManagedProfiles = [];
         ExtraFolders = [];
         CustomDomains = [];
         HealthItems = [];
@@ -433,6 +530,8 @@ public sealed class MainShellViewModel : ViewModelBase, IDisposable
         PrimaryConnectCommand = new AsyncRelayCommand(ExecutePrimaryConnectOrDisconnectAsync);
         RefreshConfigsCommand = new RelayCommand(RefreshConfigOptions);
         BrowseConfigCommand = new AsyncRelayCommand(BrowseConfigAsync);
+        ProbeLatenciesCommand = new AsyncRelayCommand(ProbeLatenciesAsync, () => !isProbingLatency);
+        ConnectFastestProfileCommand = new AsyncRelayCommand(ConnectFastestProfileAsync, () => !isProbingLatency && !switchingProfile);
         AddExtraFolderCommand = new AsyncRelayCommand(AddExtraFolderAsync);
         RemoveExtraFolderCommand = new RelayCommand(RemoveSelectedExtraFolder);
         ToggleShowAllDomainsCommand = new RelayCommand(() =>
@@ -467,6 +566,11 @@ public sealed class MainShellViewModel : ViewModelBase, IDisposable
 
         localization.LanguageChanged += (_, _) => OnLanguageChanged();
         bridge.ExternalStateChanged += OnBridgeExternalStateChanged;
+
+        if (!string.IsNullOrWhiteSpace(bridge.GetActiveManagedInterface(appState)))
+        {
+            activeConnectedConfigPath = appState.ActiveSplitTunnelConfigPath ?? appState.SelectedTunnelConfigPath;
+        }
 
         RefreshConfigOptions();
         RefreshExtraFolders();
@@ -526,6 +630,10 @@ public sealed class MainShellViewModel : ViewModelBase, IDisposable
 
     public ObservableCollection<ConfigOptionViewModel> ConfigOptions { get; }
 
+    public ObservableCollection<ProfileManagerRowViewModel> ManagedProfiles { get; }
+
+    public bool HasManagedProfiles => ManagedProfiles.Count > 0;
+
     public ObservableCollection<string> ExtraFolders { get; }
 
     public ObservableCollection<AiServiceToggleViewModel> AiServices { get; }
@@ -555,6 +663,8 @@ public sealed class MainShellViewModel : ViewModelBase, IDisposable
     public AsyncRelayCommand PrimaryConnectCommand { get; }
     public RelayCommand RefreshConfigsCommand { get; }
     public AsyncRelayCommand BrowseConfigCommand { get; }
+    public AsyncRelayCommand ProbeLatenciesCommand { get; }
+    public AsyncRelayCommand ConnectFastestProfileCommand { get; }
     public AsyncRelayCommand AddExtraFolderCommand { get; }
     public RelayCommand RemoveExtraFolderCommand { get; }
     public RelayCommand ToggleShowAllDomainsCommand { get; }
@@ -617,14 +727,118 @@ public sealed class MainShellViewModel : ViewModelBase, IDisposable
         get => selectedConfig;
         set
         {
+            var previousPath = selectedConfig?.Path;
             if (SetProperty(ref selectedConfig, value) && !suppressPropertyCallbacks && value is not null)
             {
+                var pathChanged = !string.Equals(previousPath, value.Path, StringComparison.OrdinalIgnoreCase);
                 appState = appState with { SelectedTunnelConfigPath = value.Path };
                 bridge.SaveState(appState);
                 AppendLog($"selected config: {value.DisplayName}");
                 TrayStateChanged?.Invoke(this, EventArgs.Empty);
+
+                if (pathChanged
+                    && LifecycleState is ConnectionLifecycleState.Connected or ConnectionLifecycleState.Degraded
+                    && !switchingProfile)
+                {
+                    _ = SwitchToProfileAsync(value.Path);
+                }
             }
         }
+    }
+
+    public bool IsProbingLatency
+    {
+        get => isProbingLatency;
+        private set
+        {
+            if (SetProperty(ref isProbingLatency, value))
+            {
+                if (value)
+                {
+                    LatencyProbingStatusText = Text.Format("latency.testing_progress", ConfigOptions.Count);
+                }
+
+                RaisePropertyChanged(nameof(ProbeLatencyButtonText));
+                RaisePropertyChanged(nameof(ShowLatencyStatusStrip));
+                RaisePropertyChanged(nameof(ShowLatencySummaryResult));
+                ProbeLatenciesCommand.RaiseCanExecuteChanged();
+                ConnectFastestProfileCommand.RaiseCanExecuteChanged();
+            }
+        }
+    }
+
+    public string ProbeLatencyButtonText =>
+        isProbingLatency ? Text.Get("action.probing_latency") : Text.Get("action.probe_latency");
+
+    public bool HasActiveProfileBanner =>
+        LifecycleState is ConnectionLifecycleState.Connected
+            or ConnectionLifecycleState.Degraded
+            or ConnectionLifecycleState.Connecting
+            or ConnectionLifecycleState.Verifying
+        && !string.IsNullOrWhiteSpace(ResolveActiveProfileOption()?.DisplayName);
+
+    public string ActiveProfileLabelText =>
+        LifecycleState is ConnectionLifecycleState.Connecting or ConnectionLifecycleState.Verifying
+            ? Text.Get("dashboard.connecting_node_label")
+            : Text.Get("dashboard.active_node_label");
+
+    public string ActiveProfileRegionTag => ResolveActiveProfileOption()?.RegionTag ?? "VPN";
+
+    public string ActiveProfileDisplayName => ResolveActiveProfileOption()?.DisplayName ?? "--";
+
+    public string ActiveProfileLatencyText => ResolveActiveProfileOption()?.LatencyBadgeText ?? "--";
+
+    public bool HasActiveProfileLatency =>
+        !string.IsNullOrWhiteSpace(ActiveProfileLatencyText)
+        && !string.Equals(ActiveProfileLatencyText, "--", StringComparison.Ordinal);
+
+    public bool ShowLatencyStatusStrip => isProbingLatency || hasLatencySummary;
+
+    public bool ShowLatencySummaryResult => !isProbingLatency && hasLatencySummary;
+
+    public bool HasLatencySummary
+    {
+        get => hasLatencySummary;
+        private set
+        {
+            if (SetProperty(ref hasLatencySummary, value))
+            {
+                RaisePropertyChanged(nameof(ShowLatencyStatusStrip));
+                RaisePropertyChanged(nameof(ShowLatencySummaryResult));
+            }
+        }
+    }
+
+    public bool HasReachableLatencyResults
+    {
+        get => hasReachableLatencyResults;
+        private set
+        {
+            if (SetProperty(ref hasReachableLatencyResults, value))
+            {
+                RaisePropertyChanged(nameof(LatencySummaryAccentBrush));
+            }
+        }
+    }
+
+    public IBrush LatencySummaryAccentBrush => hasReachableLatencyResults ? HealthyBrush : WarningBrush;
+
+    public string LatencyProbingStatusText
+    {
+        get => latencyProbingStatusText;
+        private set => SetProperty(ref latencyProbingStatusText, value);
+    }
+
+    public string LatencySummaryHeaderText
+    {
+        get => latencySummaryHeaderText;
+        private set => SetProperty(ref latencySummaryHeaderText, value);
+    }
+
+    public string LatencyTopFastestText
+    {
+        get => latencyTopFastestText;
+        private set => SetProperty(ref latencyTopFastestText, value);
     }
 
     public string? SelectedExtraFolder
@@ -1034,6 +1248,31 @@ public sealed class MainShellViewModel : ViewModelBase, IDisposable
         OnAiServiceToggled(serviceId, enabled);
     }
 
+    public void SwitchOrSelectProfileFromTray(string configPath)
+    {
+        if (string.IsNullOrWhiteSpace(configPath))
+        {
+            return;
+        }
+
+        var option = ConfigOptions.FirstOrDefault(o =>
+            string.Equals(o.Path, configPath, StringComparison.OrdinalIgnoreCase));
+        if (option is null)
+        {
+            return;
+        }
+
+        if (LifecycleState is ConnectionLifecycleState.Connected or ConnectionLifecycleState.Degraded)
+        {
+            SelectedConfig = option;
+        }
+        else
+        {
+            SelectedConfig = option;
+            _ = ConnectInternalAsync();
+        }
+    }
+
     public void ReplaceState(AppState newState, bool resetAppliedSnapshot = false)
     {
         appState = AiSplitStateService.EnsureInitialized(newState);
@@ -1282,10 +1521,12 @@ public sealed class MainShellViewModel : ViewModelBase, IDisposable
     private async Task ConnectInternalAsync()
     {
         var configPath = SelectedConfig?.Path ?? appState.SelectedTunnelConfigPath ?? string.Empty;
+        activeConnectedConfigPath = string.IsNullOrWhiteSpace(configPath) ? null : configPath;
         lastStartBlockedByExitNode = false;
         lastRouteApplyFailed = false;
         HasAlertBanner = false;
         isConnecting = true;
+        NotifyActiveProfileChanged();
         await RefreshHealthAsync();
 
         try
@@ -1298,6 +1539,15 @@ public sealed class MainShellViewModel : ViewModelBase, IDisposable
             isConnecting = false;
             if (!outcome.Succeeded)
             {
+                if (string.IsNullOrWhiteSpace(bridge.GetActiveManagedInterface(appState)))
+                {
+                    activeConnectedConfigPath = null;
+                }
+                else
+                {
+                    activeConnectedConfigPath = appState.ActiveSplitTunnelConfigPath ?? configPath;
+                }
+
                 if (outcome.Message.Contains("Exit Node", StringComparison.OrdinalIgnoreCase)
                     || outcome.Message.Contains("another VPN", StringComparison.OrdinalIgnoreCase))
                 {
@@ -1316,11 +1566,16 @@ public sealed class MainShellViewModel : ViewModelBase, IDisposable
                 }
 
                 AppendLog(outcome.Message);
+                NotifyActiveProfileChanged();
                 await RefreshHealthAsync();
                 return;
             }
 
+            activeConnectedConfigPath = !string.IsNullOrWhiteSpace(appState.ActiveSplitTunnelConfigPath)
+                ? appState.ActiveSplitTunnelConfigPath
+                : configPath;
             isVerifying = true;
+            NotifyActiveProfileChanged();
             await RefreshHealthAsync(cts.Token);
             isVerifying = false;
 
@@ -1341,6 +1596,7 @@ public sealed class MainShellViewModel : ViewModelBase, IDisposable
             RefreshAiServiceRows();
             RefreshSharedDomainReferences();
             NotifyPendingChanged();
+            NotifyActiveProfileChanged();
         }
         finally
         {
@@ -1368,6 +1624,7 @@ public sealed class MainShellViewModel : ViewModelBase, IDisposable
             lastHealthMissingCount = 0;
             lastHealthPendingNewIpCount = 0;
             pendingDriftReport = null;
+            activeConnectedConfigPath = null;
             PingText = "-- ms";
             AppendLog(outcome.Message);
         }
@@ -1377,6 +1634,7 @@ public sealed class MainShellViewModel : ViewModelBase, IDisposable
             await RefreshHealthAsync();
             NotifyPendingChanged();
             NotifyHealStateChanged();
+            NotifyActiveProfileChanged();
         }
     }
 
@@ -1427,8 +1685,10 @@ public sealed class MainShellViewModel : ViewModelBase, IDisposable
         bridge.SaveState(appState);
         lastStartBlockedByExitNode = false;
         lastRouteApplyFailed = false;
+        activeConnectedConfigPath = null;
         HasAlertBanner = false;
         AppendLog(outcome.Message);
+        NotifyActiveProfileChanged();
         await RefreshHealthAsync(cts.Token);
     }
 
@@ -1662,12 +1922,205 @@ public sealed class MainShellViewModel : ViewModelBase, IDisposable
         }
     }
 
+    private async Task ProbeLatenciesAsync()
+    {
+        if (isProbingLatency)
+        {
+            return;
+        }
+
+        var paths = ConfigOptions.Select(o => o.Path).ToArray();
+        if (paths.Length == 0)
+        {
+            return;
+        }
+
+        IsProbingLatency = true;
+        try
+        {
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+            var results = await bridge.ProbeProfileLatenciesAsync(paths, cts.Token);
+            var now = DateTimeOffset.UtcNow;
+            var updated = appState;
+            foreach (var result in results)
+            {
+                updated = TunnelProfileCatalog.UpsertMetadata(
+                    updated,
+                    result.ConfigPath,
+                    meta => meta with
+                    {
+                        LastLatencyMs = result.Reachable ? result.MedianLatencyMs : null,
+                        LastProbedAt = now
+                    });
+            }
+
+            appState = updated;
+            bridge.SaveState(appState);
+            RefreshConfigOptions();
+            var reachable = results.Count(r => r.Reachable);
+            AppendLog($"latency test completed: {reachable}/{results.Count} reachable");
+        }
+        catch (OperationCanceledException)
+        {
+            AppendLog("latency test cancelled");
+        }
+        catch (Exception ex)
+        {
+            AppendLog($"latency test warning: {ex.Message}");
+        }
+        finally
+        {
+            IsProbingLatency = false;
+        }
+    }
+
+    private async Task ConnectFastestProfileAsync()
+    {
+        if (isProbingLatency || switchingProfile)
+        {
+            return;
+        }
+
+        var now = DateTimeOffset.UtcNow;
+        var merged = TunnelProfileCatalog.MergeDiscoveredConfigs(
+            ConfigOptions.Select(o => o.Path),
+            appState.TunnelProfiles);
+        var hasFreshReachable = merged.Any(p =>
+            p.LastLatencyMs is > 0
+            && p.LastProbedAt.HasValue
+            && (now - p.LastProbedAt.Value) < TimeSpan.FromMinutes(2));
+
+        if (!hasFreshReachable)
+        {
+            await ProbeLatenciesAsync();
+            merged = TunnelProfileCatalog.MergeDiscoveredConfigs(
+                ConfigOptions.Select(o => o.Path),
+                appState.TunnelProfiles);
+        }
+
+        var fastest = TunnelProfileCatalog.SelectFastestReachable(merged);
+        if (fastest is null)
+        {
+            ShowAlert(Text.Get("settings.profiles_title"), Text.Get("profile.no_reachable"), isError: false);
+            AppendLog(Text.Get("profile.no_reachable"));
+            return;
+        }
+
+        var fastestOption = ConfigOptions.FirstOrDefault(o =>
+            string.Equals(o.Path, fastest.ConfigPath, StringComparison.OrdinalIgnoreCase));
+        if (fastestOption is not null)
+        {
+            suppressPropertyCallbacks = true;
+            try
+            {
+                SelectedConfig = fastestOption;
+            }
+            finally
+            {
+                suppressPropertyCallbacks = false;
+            }
+        }
+
+        await SwitchToProfileAsync(fastest.ConfigPath);
+    }
+
+    public async Task SwitchToProfileAsync(string targetConfigPath)
+    {
+        if (switchingProfile || string.IsNullOrWhiteSpace(targetConfigPath))
+        {
+            return;
+        }
+
+        switchingProfile = true;
+        ConnectFastestProfileCommand.RaiseCanExecuteChanged();
+        isConnecting = true;
+        activeConnectedConfigPath = targetConfigPath;
+        lastStartBlockedByExitNode = false;
+        lastRouteApplyFailed = false;
+        HasAlertBanner = false;
+        NotifyActiveProfileChanged();
+        await RefreshHealthAsync();
+
+        try
+        {
+            using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+            var outcome = await bridge.SwitchActiveProfileAsync(appState, targetConfigPath, cts.Token);
+            appState = AiSplitStateService.EnsureInitialized(outcome.UpdatedState with
+            {
+                SelectedTunnelConfigPath = targetConfigPath
+            });
+            bridge.SaveState(appState);
+            RefreshConfigOptions();
+
+            isConnecting = false;
+            if (!outcome.Succeeded)
+            {
+                if (string.IsNullOrWhiteSpace(bridge.GetActiveManagedInterface(appState)))
+                {
+                    activeConnectedConfigPath = null;
+                }
+                else
+                {
+                    activeConnectedConfigPath = appState.ActiveSplitTunnelConfigPath;
+                }
+
+                if (!outcome.Cancelled)
+                {
+                    lastRouteApplyFailed = true;
+                    ShowAlert(Text.Get("status.route_apply_failed"), outcome.Message, isError: true);
+                }
+
+                AppendLog(outcome.Message);
+                NotifyActiveProfileChanged();
+                await RefreshHealthAsync(cts.Token);
+                return;
+            }
+
+            activeConnectedConfigPath = targetConfigPath;
+            isVerifying = true;
+            NotifyActiveProfileChanged();
+            await RefreshHealthAsync(cts.Token);
+            isVerifying = false;
+            appliedSnapshot = PendingRouteDeltaTracker.CaptureSnapshot(appState);
+            await RefreshHealthAsync(cts.Token);
+
+            var label = ConfigOptions.FirstOrDefault(o =>
+                string.Equals(o.Path, targetConfigPath, StringComparison.OrdinalIgnoreCase))?.DisplayName
+                ?? WireguardConfigCatalog.GetTunnelName(targetConfigPath);
+            AppendLog(Text.Format("profile.switched", label));
+            NotifyPendingChanged();
+            NotifyHealStateChanged();
+            NotifyActiveProfileChanged();
+        }
+        finally
+        {
+            isConnecting = false;
+            isVerifying = false;
+            switchingProfile = false;
+            ConnectFastestProfileCommand.RaiseCanExecuteChanged();
+        }
+    }
+
+    private void OnProfileMetadataEdited(string configPath, string? displayName, string? regionTag, bool isFavorite)
+    {
+        appState = TunnelProfileCatalog.UpsertMetadata(
+            appState,
+            configPath,
+            meta => meta with
+            {
+                DisplayName = string.IsNullOrWhiteSpace(displayName) ? null : displayName.Trim(),
+                RegionTag = string.IsNullOrWhiteSpace(regionTag) ? null : TunnelProfileCatalog.NormalizeRegionTag(regionTag),
+                IsFavorite = isFavorite
+            });
+        bridge.SaveState(appState);
+        RefreshConfigOptions();
+        TrayStateChanged?.Invoke(this, EventArgs.Empty);
+    }
+
     private void RefreshConfigOptions()
     {
         var paths = bridge.DiscoverConfigPaths(appState)
             .Distinct(StringComparer.OrdinalIgnoreCase)
-            .OrderBy(WireguardConfigCatalog.GetTunnelName, StringComparer.OrdinalIgnoreCase)
-            .ThenBy(path => path, StringComparer.OrdinalIgnoreCase)
             .ToList();
 
         if (!string.IsNullOrWhiteSpace(appState.SelectedTunnelConfigPath)
@@ -1677,17 +2130,30 @@ public sealed class MainShellViewModel : ViewModelBase, IDisposable
             paths.Add(appState.SelectedTunnelConfigPath);
         }
 
+        var merged = TunnelProfileCatalog.MergeDiscoveredConfigs(paths, appState.TunnelProfiles);
+
         suppressPropertyCallbacks = true;
         try
         {
             ConfigOptions.Clear();
-            foreach (var path in paths)
+            ManagedProfiles.Clear();
+            foreach (var profile in merged)
             {
+                var latencyBadge = FormatLatencyBadge(profile);
                 ConfigOptions.Add(new ConfigOptionViewModel(
-                    path,
-                    WireguardConfigCatalog.GetTunnelName(path),
-                    ShortenPath(path)));
+                    profile.ConfigPath,
+                    profile.EffectiveDisplayName,
+                    ShortenPath(profile.ConfigPath),
+                    profile.RegionTag,
+                    latencyBadge,
+                    profile.IsFavorite));
+                ManagedProfiles.Add(new ProfileManagerRowViewModel(
+                    profile,
+                    latencyBadge,
+                    OnProfileMetadataEdited));
             }
+
+            RaisePropertyChanged(nameof(HasManagedProfiles));
 
             SelectedConfig = ConfigOptions.FirstOrDefault(option =>
                 !string.IsNullOrWhiteSpace(appState.SelectedTunnelConfigPath)
@@ -1698,6 +2164,116 @@ public sealed class MainShellViewModel : ViewModelBase, IDisposable
         {
             suppressPropertyCallbacks = false;
         }
+
+        RefreshLatencySummary(merged);
+        NotifyActiveProfileChanged();
+    }
+
+    private ConfigOptionViewModel? ResolveActiveProfileOption()
+    {
+        var path = !string.IsNullOrWhiteSpace(activeConnectedConfigPath)
+            ? activeConnectedConfigPath
+            : !string.IsNullOrWhiteSpace(appState.ActiveSplitTunnelConfigPath)
+                ? appState.ActiveSplitTunnelConfigPath
+                : appState.SelectedTunnelConfigPath;
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return null;
+        }
+
+        var existing = ConfigOptions.FirstOrDefault(option =>
+            string.Equals(option.Path, path, StringComparison.OrdinalIgnoreCase));
+        if (existing is not null)
+        {
+            return existing;
+        }
+
+        var resolved = TunnelProfileCatalog.MergeDiscoveredConfigs([path], appState.TunnelProfiles).FirstOrDefault();
+        if (resolved is null)
+        {
+            return null;
+        }
+
+        return new ConfigOptionViewModel(
+            resolved.ConfigPath,
+            resolved.EffectiveDisplayName,
+            ShortenPath(resolved.ConfigPath),
+            resolved.RegionTag,
+            FormatLatencyBadge(resolved),
+            resolved.IsFavorite);
+    }
+
+    private void NotifyActiveProfileChanged()
+    {
+        RaisePropertyChanged(nameof(HasActiveProfileBanner));
+        RaisePropertyChanged(nameof(ActiveProfileLabelText));
+        RaisePropertyChanged(nameof(ActiveProfileRegionTag));
+        RaisePropertyChanged(nameof(ActiveProfileDisplayName));
+        RaisePropertyChanged(nameof(ActiveProfileLatencyText));
+        RaisePropertyChanged(nameof(HasActiveProfileLatency));
+        TrayStateChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void RefreshLatencySummary(IReadOnlyList<ResolvedTunnelProfile>? mergedProfiles = null)
+    {
+        var merged = mergedProfiles ?? TunnelProfileCatalog.MergeDiscoveredConfigs(
+            ConfigOptions.Select(o => o.Path),
+            appState.TunnelProfiles);
+
+        if (isProbingLatency)
+        {
+            LatencyProbingStatusText = Text.Format("latency.testing_progress", merged.Count);
+        }
+
+        var probed = merged.Where(p => p.LastProbedAt.HasValue).ToArray();
+        if (probed.Length == 0)
+        {
+            HasReachableLatencyResults = false;
+            LatencySummaryHeaderText = string.Empty;
+            LatencyTopFastestText = string.Empty;
+            HasLatencySummary = false;
+            return;
+        }
+
+        var reachable = merged
+            .Where(p => p.LastLatencyMs is > 0)
+            .OrderBy(p => p.LastLatencyMs!.Value)
+            .ThenByDescending(p => p.IsFavorite)
+            .ThenBy(p => p.EffectiveDisplayName, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+
+        if (reachable.Length > 0)
+        {
+            var latestTime = probed.Max(p => p.LastProbedAt!.Value).ToLocalTime().ToString("HH:mm:ss");
+            HasReachableLatencyResults = true;
+            LatencySummaryHeaderText = Text.Format("latency.done_summary", reachable.Length, merged.Count, latestTime);
+            var topThree = reachable
+                .Take(3)
+                .Select(p => $"[{p.RegionTag}] {p.EffectiveDisplayName} {p.LastLatencyMs!.Value:0} ms");
+            LatencyTopFastestText = Text.Format("latency.top_fastest", string.Join(" · ", topThree));
+        }
+        else
+        {
+            HasReachableLatencyResults = false;
+            LatencySummaryHeaderText = Text.Format("latency.done_none", merged.Count);
+            LatencyTopFastestText = string.Empty;
+        }
+
+        HasLatencySummary = true;
+        RaisePropertyChanged(nameof(ShowLatencyStatusStrip));
+        RaisePropertyChanged(nameof(ShowLatencySummaryResult));
+    }
+
+    private string FormatLatencyBadge(ResolvedTunnelProfile profile)
+    {
+        if (profile.LastLatencyMs is > 0)
+        {
+            return $"{profile.LastLatencyMs.Value:0} ms";
+        }
+
+        return profile.LastProbedAt.HasValue
+            ? Text.Get("profile.unreachable")
+            : "--";
     }
 
     private void RefreshExtraFolders()
@@ -1851,7 +2427,7 @@ public sealed class MainShellViewModel : ViewModelBase, IDisposable
         RaisePropertyChanged(nameof(OverallHealthDotBrush));
         RaisePropertyChanged(nameof(TrayTailscaleSummary));
         NotifyPendingChanged();
-        TrayStateChanged?.Invoke(this, EventArgs.Empty);
+        NotifyActiveProfileChanged();
     }
 
     private void ApplyMonitorFilter()
@@ -1944,9 +2520,12 @@ public sealed class MainShellViewModel : ViewModelBase, IDisposable
         ApplyHealthSnapshot(healthSnapshot);
         RefreshUpdateUiState();
         RaisePropertyChanged(nameof(ToggleDomainsButtonText));
+        RaisePropertyChanged(nameof(ProbeLatencyButtonText));
         RaisePropertyChanged(nameof(PendingChangesBannerText));
         RaisePropertyChanged(nameof(TrayApplyBatchText));
         RaisePropertyChanged(nameof(TrayTailscaleSummary));
+        RefreshConfigOptions();
+        RefreshLatencySummary();
         NotifyHealStateChanged();
     }
 

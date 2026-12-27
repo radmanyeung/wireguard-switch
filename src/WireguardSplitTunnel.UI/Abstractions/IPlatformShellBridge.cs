@@ -142,6 +142,15 @@ public interface IPlatformShellBridge
         AppState state,
         CancellationToken cancellationToken);
 
+    Task<IReadOnlyList<ProfileLatencyResult>> ProbeProfileLatenciesAsync(
+        IReadOnlyList<string> configPaths,
+        CancellationToken cancellationToken);
+
+    Task<PlatformOperationOutcome> SwitchActiveProfileAsync(
+        AppState state,
+        string targetConfigPath,
+        CancellationToken cancellationToken);
+
     event EventHandler? ExternalStateChanged;
 }
 

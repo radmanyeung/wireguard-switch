@@ -115,6 +115,14 @@ public sealed class UiTextViewModel : INotifyPropertyChanged
     public string SettingsHealModeDesc => localization["settings.heal_mode_desc_mac"];
     public string SettingsRefreshInterval => localization["settings.refresh_interval"];
 
+    public string ConnectFastest => localization["action.connect_fastest"];
+    public string SettingsProfilesTitle => localization["settings.profiles_title"];
+    public string SettingsProfilesDesc => localization["settings.profiles_desc"];
+    public string ProfileColFav => localization["settings.profile_col_fav"];
+    public string ProfileColName => localization["settings.profile_col_name"];
+    public string ProfileColRegion => localization["settings.profile_col_region"];
+    public string ProfileColLatency => localization["settings.profile_col_latency"];
+
     public string Get(string key) => localization[key];
 
     public string Format(string key, params object[] args) => localization.Format(key, args);

@@ -1,4 +1,4 @@
-WireGuard Switch for macOS (Apple Silicon) — v0.4.0
+WireGuard Switch for macOS (Apple Silicon) — v0.5.0
 ==================================================
 
 This private-use package contains:
@@ -35,6 +35,20 @@ Before Opening / First Launch
    ./check-mac-deps.sh
    xattr -dr com.apple.quarantine WireguardSplitTunnel.app
    open "Start WireGuard Split Tunnel.command"
+
+What's New in v0.5.0
+--------------------
+
+1. Multi-Profile Manager & Live Quick Switching:
+   - Edit display names, region tags, and favorites in Settings -> VPN Profile
+     Manager without copying any .conf contents or private keys.
+   - Switch profiles live from the Dashboard or Menu Bar -> Switch VPN Profile
+     in a single macOS password prompt.
+2. Endpoint Latency Probe & Connect Fastest:
+   - Non-privileged ICMP median latency probe across discovered configs.
+   - One-click Connect Fastest picks the lowest-latency reachable profile.
+3. Network Extension Evaluation:
+   - Documents WireGuardKit / NEPacketTunnelProvider requirements and tradeoffs.
 
 What's New in v0.4.0
 --------------------

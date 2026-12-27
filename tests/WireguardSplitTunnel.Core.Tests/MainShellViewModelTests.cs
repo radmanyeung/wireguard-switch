@@ -150,6 +150,68 @@ public sealed class MainShellViewModelTests
         bridge.InstallUpdateCalls.Should().Be(1);
     }
 
+    [Fact]
+    public async Task Profiles_ProbeConnectFastestAndLiveSwitchWork()
+    {
+        var bridge = new FakePlatformShellBridge
+        {
+            TunnelUpAfterConnect = true,
+            VerifiedRouteCount = 5,
+            ExpectedRouteCount = 5,
+            Configs = ["/tmp/hk.conf", "/tmp/jp.conf"],
+            LatencyResults =
+            [
+                new ProfileLatencyResult("/tmp/hk.conf", true, 90),
+                new ProfileLatencyResult("/tmp/jp.conf", true, 28)
+            ]
+        };
+        using var vm = new MainShellViewModel(bridge, enableBackgroundTimers: false);
+
+        await vm.ConnectFastestProfileCommand.ExecuteAsync();
+        bridge.LastSwitchedPath.Should().Be("/tmp/jp.conf");
+        vm.HasActiveProfileBanner.Should().BeTrue();
+        vm.ActiveProfileDisplayName.Should().Be("jp");
+        vm.SelectedConfig?.Path.Should().Be("/tmp/jp.conf");
+        vm.HasLatencySummary.Should().BeTrue();
+        vm.HasReachableLatencyResults.Should().BeTrue();
+        vm.LatencyTopFastestText.Should().Contain("jp 28 ms").And.Contain("hk 90 ms");
+
+        // Edit metadata for HK and mark favorite.
+        var hkRow = vm.ManagedProfiles.Single(p => p.ConfigPath == "/tmp/hk.conf");
+        hkRow.DisplayName = "Hong Kong Home";
+        hkRow.IsFavorite = true;
+        vm.ConfigOptions[0].DisplayName.Should().Be("Hong Kong Home");
+    }
+
+    [Fact]
+    public async Task ConnectFastest_ReusesFreshProbeResultsWithoutReProbing()
+    {
+        var bridge = new FakePlatformShellBridge
+        {
+            TunnelUpAfterConnect = true,
+            VerifiedRouteCount = 5,
+            ExpectedRouteCount = 5,
+            Configs = ["/tmp/hk.conf", "/tmp/jp.conf"],
+            LatencyResults =
+            [
+                new ProfileLatencyResult("/tmp/hk.conf", true, 90),
+                new ProfileLatencyResult("/tmp/jp.conf", true, 28)
+            ]
+        };
+        using var vm = new MainShellViewModel(bridge, enableBackgroundTimers: false);
+
+        await vm.ProbeLatenciesCommand.ExecuteAsync();
+        bridge.ProbeCalls.Should().Be(1);
+        vm.ShowLatencySummaryResult.Should().BeTrue();
+        vm.LatencyTopFastestText.Should().Contain("jp 28 ms");
+
+        await vm.ConnectFastestProfileCommand.ExecuteAsync();
+        bridge.ProbeCalls.Should().Be(1);
+        bridge.LastSwitchedPath.Should().Be("/tmp/jp.conf");
+        vm.HasActiveProfileBanner.Should().BeTrue();
+        vm.ActiveProfileDisplayName.Should().Be("jp");
+    }
+
     private sealed class FakePlatformShellBridge : IPlatformShellBridge
     {
         public bool TunnelUpAfterConnect { get; set; }
@@ -158,7 +220,11 @@ public sealed class MainShellViewModelTests
         public int ApplyBatchCalls { get; private set; }
         public int RepairCalls { get; private set; }
         public int InstallUpdateCalls { get; private set; }
+        public int ProbeCalls { get; private set; }
         public bool CanInstallUpdate { get; set; }
+        public string? LastSwitchedPath { get; private set; }
+        public IReadOnlyList<string> Configs { get; set; } = ["/tmp/hk.conf"];
+        public IReadOnlyList<ProfileLatencyResult> LatencyResults { get; set; } = [];
         public RouteDriftReport PendingDrift { get; set; } = RouteDriftReport.Clean;
         public AppState? LastSavedState { get; private set; }
         private bool tunnelUp;
@@ -184,7 +250,7 @@ public sealed class MainShellViewModelTests
 
         public AppState RollbackToAppliedState(AppState currentState) => currentState;
 
-        public IReadOnlyList<string> DiscoverConfigPaths(AppState state) => ["/tmp/hk.conf"];
+        public IReadOnlyList<string> DiscoverConfigPaths(AppState state) => Configs;
 
         public Task<string?> PickConfigFileAsync(TopLevel? topLevel, AppState state) => Task.FromResult<string?>(null);
 
@@ -285,6 +351,24 @@ public sealed class MainShellViewModelTests
         {
             InstallUpdateCalls++;
             return Task.FromResult(new PlatformOperationOutcome(true, false, "installing", state));
+        }
+
+        public Task<IReadOnlyList<ProfileLatencyResult>> ProbeProfileLatenciesAsync(
+            IReadOnlyList<string> configPaths,
+            CancellationToken cancellationToken)
+        {
+            ProbeCalls++;
+            return Task.FromResult(LatencyResults);
+        }
+
+        public Task<PlatformOperationOutcome> SwitchActiveProfileAsync(
+            AppState state,
+            string targetConfigPath,
+            CancellationToken cancellationToken)
+        {
+            LastSwitchedPath = targetConfigPath;
+            tunnelUp = TunnelUpAfterConnect;
+            return Task.FromResult(new PlatformOperationOutcome(true, false, "switched", state with { SelectedTunnelConfigPath = targetConfigPath }));
         }
     }
 }

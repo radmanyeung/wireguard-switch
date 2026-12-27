@@ -65,7 +65,7 @@ public sealed class MacPlatformShellBridge : IPlatformShellBridge
         this.requestCleanExitForUpdate = requestCleanExitForUpdate;
         var handler = new HttpClientHandler { AllowAutoRedirect = false };
         httpClient = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(15) };
-        httpClient.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("WireguardSplitTunnel", "0.4.0"));
+        httpClient.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("WireguardSplitTunnel", "0.5.0"));
     }
 
     public UiPlatformKind Platform => UiPlatformKind.MacOS;
@@ -827,6 +827,22 @@ public sealed class MacPlatformShellBridge : IPlatformShellBridge
 
             ExternalStateChanged?.Invoke(this, EventArgs.Empty);
         }
+    }
+
+    public Task<IReadOnlyList<ProfileLatencyResult>> ProbeProfileLatenciesAsync(
+        IReadOnlyList<string> configPaths,
+        CancellationToken cancellationToken) =>
+        new EndpointLatencyProbe().ProbeAllAsync(configPaths, cancellationToken);
+
+    public async Task<PlatformOperationOutcome> SwitchActiveProfileAsync(
+        AppState state,
+        string targetConfigPath,
+        CancellationToken cancellationToken)
+    {
+        var updated = state with { SelectedTunnelConfigPath = targetConfigPath };
+        saveState(updated);
+        // MacBatchedSplitStartService performs wg-quick down + up + /32 route add in 1 prompt.
+        return await ConnectAiSplitTunnelAsync(updated, targetConfigPath, cancellationToken);
     }
 
     public async Task<MacDnsRestorePlan> BuildDnsRestorePlanAsync(AppState state, CancellationToken ct)

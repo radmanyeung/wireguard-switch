@@ -55,6 +55,8 @@ public static class LocalizationCatalog
 
             // Dashboard & AI Services
             ["dashboard.profile_label"] = "WireGuard 設定檔（僅作 AI 分流）",
+            ["dashboard.active_node_label"] = "目前連線節點",
+            ["dashboard.connecting_node_label"] = "目標連線節點",
             ["dashboard.traffic_title"] = "即時流量",
             ["dashboard.vpn_rate"] = "AI VPN",
             ["dashboard.direct_rate"] = "直連 / 一般",
@@ -165,7 +167,27 @@ public static class LocalizationCatalog
             ["settings.refresh_interval"] = "AI IP 漂移檢查頻率",
             ["settings.refresh_5m"] = "每 5 分鐘",
             ["settings.refresh_10m"] = "每 10 分鐘",
-            ["settings.refresh_30m"] = "每 30 分鐘"
+            ["settings.refresh_30m"] = "每 30 分鐘",
+
+            // v0.5.0 Profiles, Latency Probing & Connect Fastest
+            ["action.probe_latency"] = "測速",
+            ["action.probing_latency"] = "測速中…",
+            ["action.connect_fastest"] = "⚡ 連最快節點",
+            ["profile.unreachable"] = "無法測速",
+            ["profile.no_reachable"] = "未搵到可達嘅 VPN 節點（可能封鎖 ICMP）。",
+            ["profile.switched"] = "已切換節點至 {0}",
+            ["settings.profiles_title"] = "VPN 節點管理",
+            ["settings.profiles_desc"] = "自訂顯示名稱、地區標籤同最愛節點；只儲存非敏感顯示資訊，唔會複製任何 .conf 或私鑰。",
+            ["settings.profile_col_fav"] = "最愛",
+            ["settings.profile_col_name"] = "顯示名稱",
+            ["settings.profile_col_region"] = "地區",
+            ["settings.profile_col_latency"] = "延遲",
+            ["tray.switch_profile"] = "切換 VPN 節點",
+            ["tray.connect_fastest"] = "⚡ 連最快節點",
+            ["latency.testing_progress"] = "正在測速 {0} 個節點，請稍候…",
+            ["latency.done_summary"] = "✓ 測速完成（{0} / {1} 可達 · {2}）",
+            ["latency.done_none"] = "! 測速完成（0 / {0} 可達 — 節點可能封鎖 Ping）",
+            ["latency.top_fastest"] = "最快：{0}"
         };
 
     private static readonly IReadOnlyDictionary<string, string> EnglishStrings =
@@ -216,6 +238,8 @@ public static class LocalizationCatalog
 
             // Dashboard & AI Services
             ["dashboard.profile_label"] = "WireGuard Profile (AI Split Only)",
+            ["dashboard.active_node_label"] = "Connected Node",
+            ["dashboard.connecting_node_label"] = "Target Node",
             ["dashboard.traffic_title"] = "Live Traffic",
             ["dashboard.vpn_rate"] = "AI VPN",
             ["dashboard.direct_rate"] = "Direct / Normal",
@@ -326,7 +350,27 @@ public static class LocalizationCatalog
             ["settings.refresh_interval"] = "AI IP Drift Check Interval",
             ["settings.refresh_5m"] = "Every 5 min",
             ["settings.refresh_10m"] = "Every 10 min",
-            ["settings.refresh_30m"] = "Every 30 min"
+            ["settings.refresh_30m"] = "Every 30 min",
+
+            // v0.5.0 Profiles, Latency Probing & Connect Fastest
+            ["action.probe_latency"] = "Test Speed",
+            ["action.probing_latency"] = "Testing…",
+            ["action.connect_fastest"] = "⚡ Fastest",
+            ["profile.unreachable"] = "Unreachable",
+            ["profile.no_reachable"] = "No reachable VPN endpoints found (ICMP may be blocked).",
+            ["profile.switched"] = "Switched profile to {0}",
+            ["settings.profiles_title"] = "VPN Profile Manager",
+            ["settings.profiles_desc"] = "Customize display names, region tags, and favorites. Only non-sensitive metadata is saved; .conf contents and keys are never copied.",
+            ["settings.profile_col_fav"] = "Fav",
+            ["settings.profile_col_name"] = "Display Name",
+            ["settings.profile_col_region"] = "Region",
+            ["settings.profile_col_latency"] = "Latency",
+            ["tray.switch_profile"] = "Switch VPN Profile",
+            ["tray.connect_fastest"] = "⚡ Connect Fastest",
+            ["latency.testing_progress"] = "Testing latency across {0} profiles…",
+            ["latency.done_summary"] = "✓ Speed test complete ({0} / {1} reachable · {2})",
+            ["latency.done_none"] = "! Speed test complete (0 / {0} reachable — ICMP may be blocked)",
+            ["latency.top_fastest"] = "Fastest: {0}"
         };
 
     public static IReadOnlyCollection<string> ZhHantKeys => ZhHantStrings.Keys.ToArray();

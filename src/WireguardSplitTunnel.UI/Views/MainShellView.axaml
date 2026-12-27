@@ -127,6 +127,50 @@
                     </Border>
                   </Grid>
 
+                  <!-- Active Connected / Target Node Pill Bar -->
+                  <Border IsVisible="{Binding HasActiveProfileBanner}"
+                          Classes="card-soft"
+                          Padding="10,7"
+                          BorderBrush="{DynamicResource PrimaryAccentBrush}">
+                    <Grid ColumnDefinitions="Auto,Auto,*,Auto">
+                      <TextBlock Grid.Column="0"
+                                 Text="{Binding ActiveProfileLabelText}"
+                                 FontSize="11"
+                                 Foreground="{DynamicResource MutedForegroundBrush}"
+                                 VerticalAlignment="Center"
+                                 Margin="0,0,8,0" />
+                      <Border Grid.Column="1"
+                              Classes="pill"
+                              Background="{DynamicResource PrimaryTintBrush}"
+                              BorderBrush="{DynamicResource PrimaryAccentBrush}"
+                              Margin="0,0,8,0"
+                              VerticalAlignment="Center">
+                        <TextBlock Text="{Binding ActiveProfileRegionTag}"
+                                   FontSize="10"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource PrimaryAccentBrush}" />
+                      </Border>
+                      <TextBlock Grid.Column="2"
+                                 Text="{Binding ActiveProfileDisplayName}"
+                                 FontSize="12"
+                                 FontWeight="SemiBold"
+                                 TextTrimming="CharacterEllipsis"
+                                 VerticalAlignment="Center"
+                                 Margin="0,0,8,0" />
+                      <Border Grid.Column="3"
+                              Classes="pill"
+                              IsVisible="{Binding HasActiveProfileLatency}"
+                              Background="{DynamicResource CardBackgroundBrush}"
+                              BorderBrush="{DynamicResource CardBorderBrush}"
+                              VerticalAlignment="Center">
+                        <TextBlock Text="{Binding ActiveProfileLatencyText}"
+                                   FontFamily="ui-monospace, Menlo, Consolas, monospace"
+                                   FontSize="11"
+                                   FontWeight="Medium" />
+                      </Border>
+                    </Grid>
+                  </Border>
+
                   <!-- Alert Banner when blocked or route apply failed -->
                   <Border IsVisible="{Binding HasAlertBanner}"
                           CornerRadius="8"
@@ -181,47 +225,117 @@
                     </Grid>
                   </Border>
 
+                  <Button Content="{Binding PrimaryActionButtonText}"
+                          Command="{Binding PrimaryConnectCommand}"
+                          HorizontalAlignment="Stretch"
+                          Padding="18,10"
+                          CornerRadius="10"
+                          FontSize="13"
+                          FontWeight="SemiBold"
+                          HorizontalContentAlignment="Center"
+                          Background="{DynamicResource PrimaryAccentBrush}"
+                          Foreground="White" />
+
                   <Separator Background="{DynamicResource CardBorderBrush}" Height="1" />
 
-                  <Grid ColumnDefinitions="*,Auto">
-                    <StackPanel Spacing="6" Margin="0,0,12,0">
-                      <TextBlock Text="{Binding Text.DashboardProfileLabel}"
+                  <StackPanel Spacing="8">
+                    <Grid ColumnDefinitions="*,Auto,Auto">
+                      <TextBlock Grid.Column="0"
+                                 Text="{Binding Text.DashboardProfileLabel}"
                                  FontSize="11"
                                  FontWeight="Medium"
-                                 Foreground="{DynamicResource MutedForegroundBrush}" />
-                      <Grid ColumnDefinitions="*,Auto,Auto">
-                        <ComboBox Grid.Column="0"
-                                  ItemsSource="{Binding ConfigOptions}"
-                                  SelectedItem="{Binding SelectedConfig, Mode=TwoWay}"
-                                  HorizontalAlignment="Stretch"
-                                  Margin="0,0,6,0">
-                          <ComboBox.ItemTemplate>
-                            <DataTemplate x:DataType="vm:ConfigOptionViewModel">
-                              <StackPanel>
-                                <TextBlock Text="{Binding DisplayName}" FontWeight="SemiBold" />
-                                <TextBlock Text="{Binding ShortPath}" FontSize="11" Foreground="{DynamicResource MutedForegroundBrush}" TextTrimming="CharacterEllipsis" />
-                              </StackPanel>
-                            </DataTemplate>
-                          </ComboBox.ItemTemplate>
-                        </ComboBox>
-                        <Button Grid.Column="1" Content="{Binding Text.Refresh}" Command="{Binding RefreshConfigsCommand}" Padding="10,6" Margin="0,0,6,0" />
-                        <Button Grid.Column="2" Content="{Binding Text.Browse}" Command="{Binding BrowseConfigCommand}" Padding="10,6" />
-                      </Grid>
-                    </StackPanel>
+                                 Foreground="{DynamicResource MutedForegroundBrush}"
+                                 TextTrimming="CharacterEllipsis"
+                                 VerticalAlignment="Center"
+                                 Margin="0,0,8,0" />
+                      <Button Grid.Column="1"
+                              Content="{Binding Text.Refresh}"
+                              Command="{Binding RefreshConfigsCommand}"
+                              FontSize="11"
+                              Padding="9,4"
+                              Margin="0,0,6,0" />
+                      <Button Grid.Column="2"
+                              Content="{Binding Text.Browse}"
+                              Command="{Binding BrowseConfigCommand}"
+                              FontSize="11"
+                              Padding="9,4" />
+                    </Grid>
 
-                    <Button Grid.Column="1"
-                            Content="{Binding PrimaryActionButtonText}"
-                            Command="{Binding PrimaryConnectCommand}"
-                            VerticalAlignment="Bottom"
-                            MinWidth="156"
-                            Padding="18,10"
-                            CornerRadius="10"
-                            FontSize="13"
-                            FontWeight="SemiBold"
-                            HorizontalContentAlignment="Center"
-                            Background="{DynamicResource PrimaryAccentBrush}"
-                            Foreground="White" />
-                  </Grid>
+                    <ComboBox ItemsSource="{Binding ConfigOptions}"
+                              SelectedItem="{Binding SelectedConfig, Mode=TwoWay}"
+                              HorizontalAlignment="Stretch">
+                      <ComboBox.ItemTemplate>
+                        <DataTemplate x:DataType="vm:ConfigOptionViewModel">
+                          <Grid ColumnDefinitions="Auto,*,Auto">
+                            <Border Grid.Column="0"
+                                    Classes="pill"
+                                    Background="{DynamicResource PrimaryTintBrush}"
+                                    BorderBrush="{DynamicResource PrimaryAccentBrush}"
+                                    Margin="0,0,8,0"
+                                    VerticalAlignment="Center">
+                              <TextBlock Text="{Binding RegionTag}" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource PrimaryAccentBrush}" />
+                            </Border>
+                            <TextBlock Grid.Column="1"
+                                       Text="{Binding DisplayName}"
+                                       FontWeight="SemiBold"
+                                       TextTrimming="CharacterEllipsis"
+                                       VerticalAlignment="Center"
+                                       Margin="0,0,8,0" />
+                            <TextBlock Grid.Column="2"
+                                       Text="{Binding LatencyBadgeText}"
+                                       FontFamily="ui-monospace, Menlo, Consolas, monospace"
+                                       FontSize="11"
+                                       Foreground="{DynamicResource MutedForegroundBrush}"
+                                       VerticalAlignment="Center" />
+                          </Grid>
+                        </DataTemplate>
+                      </ComboBox.ItemTemplate>
+                    </ComboBox>
+
+                    <Grid ColumnDefinitions="*,*">
+                      <Button Grid.Column="0"
+                              Content="{Binding ProbeLatencyButtonText}"
+                              Command="{Binding ProbeLatenciesCommand}"
+                              HorizontalAlignment="Stretch"
+                              HorizontalContentAlignment="Center"
+                              Padding="10,7"
+                              Margin="0,0,4,0" />
+                      <Button Grid.Column="1"
+                              Content="{Binding Text.ConnectFastest}"
+                              Command="{Binding ConnectFastestProfileCommand}"
+                              HorizontalAlignment="Stretch"
+                              HorizontalContentAlignment="Center"
+                              Padding="10,7"
+                              Margin="4,0,0,0" />
+                    </Grid>
+
+                    <Border Classes="card-soft"
+                            IsVisible="{Binding ShowLatencyStatusStrip}"
+                            Padding="10,8">
+                      <StackPanel Spacing="6">
+                        <StackPanel Spacing="5" IsVisible="{Binding IsProbingLatency}">
+                          <ProgressBar IsIndeterminate="True" Height="4" Minimum="0" Maximum="100" />
+                          <TextBlock Text="{Binding LatencyProbingStatusText}"
+                                     FontSize="11"
+                                     Foreground="{DynamicResource MutedForegroundBrush}"
+                                     TextWrapping="Wrap" />
+                        </StackPanel>
+                        <StackPanel Spacing="2" IsVisible="{Binding ShowLatencySummaryResult}">
+                          <TextBlock Text="{Binding LatencySummaryHeaderText}"
+                                     FontSize="11"
+                                     FontWeight="SemiBold"
+                                     Foreground="{Binding LatencySummaryAccentBrush}"
+                                     TextWrapping="Wrap" />
+                          <TextBlock Text="{Binding LatencyTopFastestText}"
+                                     IsVisible="{Binding HasReachableLatencyResults}"
+                                     FontSize="11"
+                                     FontFamily="ui-monospace, Menlo, Consolas, monospace"
+                                     Foreground="{DynamicResource MutedForegroundBrush}"
+                                     TextWrapping="Wrap" />
+                        </StackPanel>
+                      </StackPanel>
+                    </Border>
+                  </StackPanel>
                 </StackPanel>
               </Border>
 
@@ -812,6 +926,58 @@
                            FontSize="11"
                            Foreground="{DynamicResource MutedForegroundBrush}"
                            TextWrapping="Wrap" />
+              </StackPanel>
+            </Border>
+
+            <!-- VPN Profile Manager Card (v0.5) -->
+            <Border Classes="card">
+              <StackPanel Spacing="12">
+                <Grid ColumnDefinitions="*,Auto">
+                  <StackPanel Grid.Column="0" Spacing="2" Margin="0,0,10,0">
+                    <TextBlock Text="{Binding Text.SettingsProfilesTitle}" FontSize="14" FontWeight="SemiBold" />
+                    <TextBlock Text="{Binding Text.SettingsProfilesDesc}" FontSize="11" Foreground="{DynamicResource MutedForegroundBrush}" TextWrapping="Wrap" />
+                  </StackPanel>
+                  <Button Grid.Column="1"
+                          Content="{Binding ProbeLatencyButtonText}"
+                          Command="{Binding ProbeLatenciesCommand}"
+                          Padding="12,6"
+                          VerticalAlignment="Center" />
+                </Grid>
+
+                <Grid ColumnDefinitions="46,*,90,90" Margin="8,0,8,0" IsVisible="{Binding HasManagedProfiles}">
+                  <TextBlock Grid.Column="0" Text="{Binding Text.ProfileColFav}" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource MutedForegroundBrush}" />
+                  <TextBlock Grid.Column="1" Text="{Binding Text.ProfileColName}" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource MutedForegroundBrush}" />
+                  <TextBlock Grid.Column="2" Text="{Binding Text.ProfileColRegion}" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource MutedForegroundBrush}" />
+                  <TextBlock Grid.Column="3" Text="{Binding Text.ProfileColLatency}" FontSize="11" FontWeight="SemiBold" HorizontalAlignment="Right" Foreground="{DynamicResource MutedForegroundBrush}" />
+                </Grid>
+
+                <Border IsVisible="{Binding HasManagedProfiles}"
+                        BorderBrush="{DynamicResource CardBorderBrush}"
+                        BorderThickness="1"
+                        CornerRadius="8"
+                        ClipToBounds="True">
+                  <ItemsControl ItemsSource="{Binding ManagedProfiles}">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="vm:ProfileManagerRowViewModel">
+                        <Border Padding="8,6" BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="0,0,0,1">
+                          <Grid ColumnDefinitions="46,*,90,90">
+                            <CheckBox Grid.Column="0" IsChecked="{Binding IsFavorite, Mode=TwoWay}" VerticalAlignment="Center" />
+                            <TextBox Grid.Column="1" Text="{Binding DisplayName, Mode=TwoWay}" Margin="0,0,8,0" />
+                            <TextBox Grid.Column="2" Text="{Binding RegionTag, Mode=TwoWay}" Margin="0,0,8,0" />
+                            <Border Grid.Column="3"
+                                    Classes="pill"
+                                    Background="{DynamicResource CardSoftBackgroundBrush}"
+                                    BorderBrush="{DynamicResource CardBorderBrush}"
+                                    HorizontalAlignment="Right"
+                                    VerticalAlignment="Center">
+                              <TextBlock Text="{Binding LatencyText}" FontFamily="ui-monospace, Menlo, Consolas, monospace" FontSize="11" />
+                            </Border>
+                          </Grid>
+                        </Border>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </Border>
               </StackPanel>
             </Border>
 
