@@ -915,7 +915,7 @@ public partial class MainWindow : Window, IPlatformShellBridge, IApplicationLife
             lastSourceProbeTimedOut = false;
         }
 
-        return new SplitTunnelHealthInput(
+        var baseInput = new SplitTunnelHealthInput(
             IsConnecting: isConnecting,
             IsVerifying: isVerifying,
             IsDisconnecting: isDisconnecting,
@@ -928,6 +928,7 @@ public partial class MainWindow : Window, IPlatformShellBridge, IApplicationLife
             DefaultRouteInterface: active ? "Ethernet" : null,
             TailscaleInterfaceDetected: tailscaleDetected,
             HasPendingDnsCleanupDebt: false);
+        return await EnrichWindowsHealthInputAsync(baseInput, wgName, active, currentState, cancellationToken);
     }
 
     public async Task<PlatformOperationOutcome> ConnectAiSplitTunnelAsync(

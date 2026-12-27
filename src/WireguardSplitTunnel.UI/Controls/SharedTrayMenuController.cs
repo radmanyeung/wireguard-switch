@@ -14,6 +14,7 @@ public sealed class SharedTrayMenuController : IDisposable
     private readonly NativeMenuItem statusItem;
     private readonly NativeMenuItem trafficItem;
     private readonly NativeMenuItem connectItem;
+    private readonly NativeMenuItem healRoutesItem;
     private readonly NativeMenuItem applyPendingItem;
     private readonly NativeMenuItem openDashboardItem;
     private readonly NativeMenuItem quitItem;
@@ -31,6 +32,9 @@ public sealed class SharedTrayMenuController : IDisposable
         trafficItem = new NativeMenuItem("Down 0.0 MB/s · Up 0.0 MB/s") { IsEnabled = false };
         connectItem = new NativeMenuItem("Connect AI VPN");
         connectItem.Click += (_, _) => viewModel.PrimaryConnectCommand.Execute(null);
+
+        healRoutesItem = new NativeMenuItem("Repair AI Routes") { IsVisible = false };
+        healRoutesItem.Click += (_, _) => viewModel.HealRoutesCommand.Execute(null);
 
         applyPendingItem = new NativeMenuItem("Apply Pending Changes") { IsVisible = false };
         applyPendingItem.Click += (_, _) => viewModel.ApplyPendingChangesCommand.Execute(null);
@@ -52,6 +56,7 @@ public sealed class SharedTrayMenuController : IDisposable
         menu.Items.Add(trafficItem);
         menu.Items.Add(new NativeMenuItemSeparator());
         menu.Items.Add(connectItem);
+        menu.Items.Add(healRoutesItem);
         menu.Items.Add(applyPendingItem);
         menu.Items.Add(new NativeMenuItemSeparator());
 
@@ -120,6 +125,9 @@ public sealed class SharedTrayMenuController : IDisposable
             statusItem.Header = $"{viewModel.HeroStatusTitle} · {viewModel.TrayTailscaleSummary}";
             trafficItem.Header = $"{viewModel.VpnDownText}  {viewModel.VpnUpText}  |  {viewModel.PingText}";
             connectItem.Header = viewModel.PrimaryActionButtonText;
+
+            healRoutesItem.IsVisible = viewModel.HasHealBanner;
+            healRoutesItem.Header = viewModel.Text.Get("tray.heal_routes");
 
             applyPendingItem.IsVisible = viewModel.HasPendingChanges;
             applyPendingItem.Header = viewModel.TrayApplyBatchText;

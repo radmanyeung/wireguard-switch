@@ -1,9 +1,10 @@
+using System.Diagnostics;
 using System.Net.Http.Headers;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Reflection;
 using System.Runtime.Versioning;
-using System.Text.Json;
+using System.Text;
 using Avalonia.Controls;
 using Avalonia.Platform.Storage;
 using WireguardSplitTunnel.Core.Models;
@@ -25,31 +26,46 @@ public sealed class MacPlatformShellBridge : IPlatformShellBridge
     private readonly Func<AppState> loadInitialState;
     private readonly Action<AppState> saveState;
     private readonly Func<AppState, AppState> rollbackState;
+    private readonly Action? requestCleanExitForUpdate;
     private readonly IDomainResolver resolver = new SystemDomainResolver();
     private readonly ITunnelControlService tunnelControl = new TunnelControlService();
     private readonly IRouteService routeService = new RouteService();
     private readonly INetworkMonitorService networkMonitorService = new SystemNetworkMonitorService();
+    private readonly TunnelStallDetector stallDetector = new();
     private readonly HttpClient httpClient;
 
     private DateTimeOffset lastPingAt = DateTimeOffset.MinValue;
+    private DateTimeOffset lastDnsProbeAt = DateTimeOffset.MinValue;
+    private int pingTargetIndex;
     private double? lastTunnelPingMs;
     private bool lastSourceProbeTimedOut;
+    private bool lastTunnelStalled;
+    private bool? lastDnsResolutionHealthy;
+    private bool lastStaleVpnDnsDetected;
+    private bool lastMagicDnsMissing;
+    private RouteDriftReport? lastDriftReport;
+    private MacReleaseCandidate? latestReleaseCandidate;
+    private bool canInstallUpdate;
+    private bool installInProgress;
     private string updateBadgeText = "v" + VersionDisplay.FromAssembly(Assembly.GetExecutingAssembly()).TrimStart('v');
-    private string updateStatusText = "Click Check Now to query GitHub Releases (install-mac.sh upgrade).";
+    private string updateStatusText = "Click Check Now to query GitHub Releases.";
     private bool updateChecking;
 
     public MacPlatformShellBridge(
         string dataDirectory,
         Func<AppState> loadInitialState,
         Action<AppState> saveState,
-        Func<AppState, AppState> rollbackState)
+        Func<AppState, AppState> rollbackState,
+        Action? requestCleanExitForUpdate = null)
     {
         this.dataDirectory = dataDirectory;
         this.loadInitialState = loadInitialState;
         this.saveState = saveState;
         this.rollbackState = rollbackState;
-        httpClient = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
-        httpClient.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("WireguardSplitTunnel", "0.3.0"));
+        this.requestCleanExitForUpdate = requestCleanExitForUpdate;
+        var handler = new HttpClientHandler { AllowAutoRedirect = false };
+        httpClient = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(15) };
+        httpClient.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("WireguardSplitTunnel", "0.4.0"));
     }
 
     public UiPlatformKind Platform => UiPlatformKind.MacOS;
@@ -57,6 +73,8 @@ public sealed class MacPlatformShellBridge : IPlatformShellBridge
     public string DefaultConfigDirectoryDisplay => "/opt/homebrew/etc/wireguard";
     public bool SupportsConfigTest => false;
     public bool SupportsSoftwareRules => false;
+    public bool SupportsSilentRouteRepair => false;
+    public bool SupportsInAppInstall => true;
 
     public event EventHandler? ExternalStateChanged;
 
@@ -131,6 +149,7 @@ public sealed class MacPlatformShellBridge : IPlatformShellBridge
             .ToArray();
 
         var verifiedCount = 0;
+        var missingCount = 0;
         if (managedUp && expectedIps.Length > 0)
         {
             try
@@ -142,6 +161,7 @@ public sealed class MacPlatformShellBridge : IPlatformShellBridge
                         netstat.StandardOutput,
                         managedIface!,
                         expectedIps);
+                    missingCount = Math.Max(0, expectedIps.Length - verifiedCount);
                 }
             }
             catch (OperationCanceledException)
@@ -151,18 +171,34 @@ public sealed class MacPlatformShellBridge : IPlatformShellBridge
             catch
             {
                 verifiedCount = 0;
+                missingCount = expectedIps.Length;
             }
 
+            var pingAttempted = false;
+            var pingSucceeded = false;
             if (DateTimeOffset.UtcNow - lastPingAt >= TimeSpan.FromSeconds(10))
             {
                 lastPingAt = DateTimeOffset.UtcNow;
-                await ProbeTunnelPingAsync(managedIface!, cancellationToken);
+                pingAttempted = true;
+                pingSucceeded = await ProbeTunnelPingAsync(managedIface!, expectedIps, cancellationToken);
             }
+
+            var rxBytes = ReadInterfaceRxBytes(managedIface!);
+            var stallResult = stallDetector.EvaluateMacSample(pingAttempted, pingSucceeded, rxBytes, DateTimeOffset.UtcNow);
+            lastTunnelStalled = stallResult.IsStalled;
         }
         else if (!managedUp)
         {
             lastTunnelPingMs = null;
             lastSourceProbeTimedOut = false;
+            lastTunnelStalled = false;
+            stallDetector.Reset();
+        }
+
+        if (DateTimeOffset.UtcNow - lastDnsProbeAt >= TimeSpan.FromSeconds(15))
+        {
+            lastDnsProbeAt = DateTimeOffset.UtcNow;
+            await ProbeDnsHealthAsync(state, tailscaleDetected, cancellationToken);
         }
 
         return new SplitTunnelHealthInput(
@@ -177,7 +213,13 @@ public sealed class MacPlatformShellBridge : IPlatformShellBridge
             SourceProbeTimedOut: lastSourceProbeTimedOut,
             DefaultRouteInterface: defaultRoute,
             TailscaleInterfaceDetected: tailscaleDetected,
-            HasPendingDnsCleanupDebt: state.RawTunnelDnsCleanupDebt is not null);
+            HasPendingDnsCleanupDebt: state.RawTunnelDnsCleanupDebt is not null,
+            TunnelStalled: lastTunnelStalled,
+            DnsResolutionHealthy: lastDnsResolutionHealthy,
+            StaleVpnDnsDetected: lastStaleVpnDnsDetected,
+            MagicDnsExpectedButMissing: lastMagicDnsMissing,
+            MissingRouteCount: missingCount,
+            PendingNewIpCount: lastDriftReport?.NewIpCount ?? 0);
     }
 
     public async Task<PlatformOperationOutcome> ConnectAiSplitTunnelAsync(
@@ -244,6 +286,9 @@ public sealed class MacPlatformShellBridge : IPlatformShellBridge
         saveState(updated);
         SaveAppliedSnapshot(updated);
         lastPingAt = DateTimeOffset.MinValue;
+        lastTunnelStalled = false;
+        lastDriftReport = null;
+        stallDetector.Reset();
 
         return new PlatformOperationOutcome(
             true,
@@ -302,6 +347,9 @@ public sealed class MacPlatformShellBridge : IPlatformShellBridge
 
         lastTunnelPingMs = null;
         lastSourceProbeTimedOut = false;
+        lastTunnelStalled = false;
+        lastDriftReport = null;
+        stallDetector.Reset();
         return new PlatformOperationOutcome(
             !result.Cancelled && result.BatchCompleted,
             result.Cancelled,
@@ -454,21 +502,25 @@ public sealed class MacPlatformShellBridge : IPlatformShellBridge
             IsSupported: true,
             IsAutoUpdateConfigurable: false,
             AutoUpdateEnabled: false,
-            IsInteractive: !updateChecking,
-            CheckButtonEnabled: !updateChecking,
+            IsInteractive: !updateChecking && !installInProgress,
+            CheckButtonEnabled: !updateChecking && !installInProgress,
             BadgeText: updateBadgeText,
-            StatusText: updateStatusText);
+            StatusText: updateStatusText,
+            CanInstallUpdate: canInstallUpdate && latestReleaseCandidate is not null,
+            InstallInProgress: installInProgress);
 
     public Task SetAutoUpdateEnabledAsync(AppState state, bool enabled) => Task.CompletedTask;
 
     public async Task CheckForUpdatesAsync(AppState state)
     {
-        if (updateChecking)
+        if (updateChecking || installInProgress)
         {
             return;
         }
 
         updateChecking = true;
+        canInstallUpdate = false;
+        latestReleaseCandidate = null;
         updateStatusText = "Checking GitHub Releases...";
         ExternalStateChanged?.Invoke(this, EventArgs.Empty);
 
@@ -482,29 +534,43 @@ public sealed class MacPlatformShellBridge : IPlatformShellBridge
                 return;
             }
 
-            await using var stream = await response.Content.ReadAsStreamAsync();
-            using var doc = await JsonDocument.ParseAsync(stream);
-            if (!doc.RootElement.TryGetProperty("tag_name", out var tagEl))
+            var json = await response.Content.ReadAsStringAsync();
+            var currentRaw = VersionDisplay.FromAssembly(Assembly.GetExecutingAssembly()).TrimStart('v', 'V');
+            if (!SemanticVersion.TryParseNormalized(currentRaw, out var current))
             {
                 updateBadgeText = "Unknown";
-                updateStatusText = "Latest release tag was not found.";
+                updateStatusText = "Unable to parse current version.";
                 return;
             }
 
-            var tag = tagEl.GetString()?.Trim() ?? string.Empty;
-            var normalizedTag = tag.TrimStart('v', 'V');
-            var currentRaw = VersionDisplay.FromAssembly(Assembly.GetExecutingAssembly()).TrimStart('v', 'V');
-            if (SemanticVersion.TryParseNormalized(normalizedTag, out var latest)
-                && SemanticVersion.TryParseNormalized(currentRaw, out var current)
-                && latest.CompareTo(current) > 0)
+            var parsed = GitHubReleaseAssetParser.ParseLatestMacRelease(json, current);
+            if (!parsed.Succeeded)
             {
-                updateBadgeText = $"Update {tag}";
-                updateStatusText = $"New release {tag} available. Run in Terminal: {MacInstallCommand}";
+                updateBadgeText = parsed.LatestVersion is not null ? $"Check {parsed.LatestVersion}" : "Check failed";
+                updateStatusText = $"{parsed.ErrorMessage} Manual upgrade: {MacInstallCommand}";
+                return;
             }
-            else
+
+            if (!parsed.IsUpdateAvailable || parsed.Candidate is null)
             {
                 updateBadgeText = "Up to date";
                 updateStatusText = $"Running latest version (v{currentRaw}).";
+                return;
+            }
+
+            latestReleaseCandidate = parsed.Candidate;
+            var installCheck = MacSelfUpdatePlanner.ValidateInstallTarget(Environment.ProcessPath);
+            if (installCheck.IsValid)
+            {
+                canInstallUpdate = true;
+                updateBadgeText = $"Update {parsed.Candidate.TagName}";
+                updateStatusText = $"New release {parsed.Candidate.TagName} ready (SHA-256 verified). Click Install Update.";
+            }
+            else
+            {
+                canInstallUpdate = false;
+                updateBadgeText = $"Update {parsed.Candidate.TagName}";
+                updateStatusText = $"New release {parsed.Candidate.TagName} available. {installCheck.ErrorMessage} Run: {MacInstallCommand}";
             }
         }
         catch (Exception ex)
@@ -515,6 +581,250 @@ public sealed class MacPlatformShellBridge : IPlatformShellBridge
         finally
         {
             updateChecking = false;
+            ExternalStateChanged?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
+    public async Task<RouteDriftReport> DetectAiRouteDriftAsync(
+        AppState state,
+        CancellationToken cancellationToken)
+    {
+        var managedIface = GetActiveManagedInterface(state);
+        if (string.IsNullOrWhiteSpace(managedIface))
+        {
+            var missing = new RouteDriftReport(true, [], [], []);
+            lastDriftReport = missing;
+            return missing;
+        }
+
+        var initialized = AiSplitStateService.EnsureInitialized(state);
+        var enabledRules = initialized.DomainRules
+            .Where(rule => rule.Enabled && rule.Mode == DomainRouteMode.UseWireGuard)
+            .ToList();
+        var coordinator = new RuleResolutionCoordinator(resolver);
+        var resolvedRules = await coordinator.ResolveEnabledRulesAsync(enabledRules, cancellationToken);
+        var netstat = await MacAdminShell.RunAsync("/usr/sbin/netstat", "-rn -f inet", cancellationToken);
+        var report = netstat.ExitCode == 0
+            ? AiRouteDriftDetector.DetectOnMac(initialized, managedIface, netstat.StandardOutput, resolvedRules)
+            : RouteDriftReport.Clean;
+        lastDriftReport = report;
+        return report;
+    }
+
+    public async Task<PlatformOperationOutcome> RepairAiRoutesAsync(
+        AppState state,
+        RouteDriftReport report,
+        CancellationToken cancellationToken)
+    {
+        var managedIface = GetActiveManagedInterface(state);
+        if (report.TunnelInterfaceMissing || string.IsNullOrWhiteSpace(managedIface))
+        {
+            var configPath = state.SelectedTunnelConfigPath ?? string.Empty;
+            var reconnect = await ConnectAiSplitTunnelAsync(state, configPath, cancellationToken);
+            if (reconnect.Succeeded)
+            {
+                lastDriftReport = null;
+                lastTunnelStalled = false;
+                stallDetector.Reset();
+            }
+
+            return reconnect;
+        }
+
+        var planner = new AiRouteRepairPlanner();
+        var decision = planner.Decide(state, report, HealTrigger.Manual, state.MacHealMode, supportsSilentRepair: false, managedIface);
+        if (decision.Action != RouteRepairActionKind.ApplyIncrementalRouteBatch)
+        {
+            return new PlatformOperationOutcome(true, false, "No route changes needed.", state);
+        }
+
+        var script = AiRouteRepairPlanner.BuildMacIncrementalRouteScript(
+            managedIface,
+            decision.IpsToAdd,
+            decision.IpsToRemove);
+        var shell = await MacAdminShell.RunAsAdminAsync(
+            script,
+            "WireGuard Switch needs to repair AI split-tunnel routes",
+            cancellationToken);
+        if (shell.ExitCode != 0)
+        {
+            var cancelled = shell.Combined.Contains("User canceled", StringComparison.OrdinalIgnoreCase)
+                || shell.Combined.Contains("-128", StringComparison.Ordinal);
+            return new PlatformOperationOutcome(false, cancelled, MacErrorPresenter.ToFriendly(shell.Combined), state);
+        }
+
+        var verify = await MacAdminShell.RunAsync("/usr/sbin/netstat", "-rn -f inet", cancellationToken);
+        var expectedAfter = decision.UpdatedSnapshot
+            .Select(e => e.IpAddress)
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+        var verifiedCount = verify.ExitCode == 0
+            ? MacNetstatRouteVerifier.CountVerifiedHostRoutes(verify.StandardOutput, managedIface, expectedAfter)
+            : 0;
+        var updated = state with { ManagedRouteSnapshot = decision.UpdatedSnapshot.ToList() };
+        saveState(updated);
+        SaveAppliedSnapshot(updated);
+        lastDriftReport = null;
+        lastTunnelStalled = false;
+        lastPingAt = DateTimeOffset.MinValue;
+        stallDetector.Reset();
+
+        return new PlatformOperationOutcome(
+            verifiedCount > 0 || expectedAfter.Length == 0,
+            false,
+            $"Repaired AI routes on {managedIface} (+{decision.IpsToAdd.Count} / -{decision.IpsToRemove.Count}, verified {verifiedCount}/{expectedAfter.Length}).",
+            updated);
+    }
+
+    public async Task<PlatformOperationOutcome> InstallUpdateAsync(
+        AppState state,
+        CancellationToken cancellationToken)
+    {
+        if (installInProgress || latestReleaseCandidate is null)
+        {
+            return new PlatformOperationOutcome(false, false, "No verified update candidate is ready.", state);
+        }
+
+        var targetCheck = MacSelfUpdatePlanner.ValidateInstallTarget(Environment.ProcessPath);
+        if (!targetCheck.IsValid || targetCheck.Target is null)
+        {
+            return new PlatformOperationOutcome(false, false, targetCheck.ErrorMessage, state);
+        }
+
+        installInProgress = true;
+        updateStatusText = $"Preparing update to {latestReleaseCandidate.TagName}...";
+        ExternalStateChanged?.Invoke(this, EventArgs.Empty);
+
+        var workRoot = Path.Combine(Path.GetTempPath(), $"wgst-update-{Guid.NewGuid():N}");
+        var zipPath = Path.Combine(workRoot, GitHubReleaseAssetParser.MacAssetName);
+        var extractRoot = Path.Combine(workRoot, "extract");
+        Directory.CreateDirectory(extractRoot);
+
+        try
+        {
+            var currentState = state;
+            if (!string.IsNullOrWhiteSpace(GetActiveManagedInterface(currentState))
+                || !string.IsNullOrWhiteSpace(currentState.ActiveSplitTunnelConfigPath)
+                || currentState.ManagedRouteSnapshot.Count > 0)
+            {
+                updateStatusText = "Disconnecting active AI split tunnel before updating...";
+                ExternalStateChanged?.Invoke(this, EventArgs.Empty);
+                var disconnected = await DisconnectAsync(currentState, cancellationToken);
+                currentState = disconnected.UpdatedState;
+                if (!disconnected.Succeeded)
+                {
+                    updateStatusText = "Update cancelled because tunnel cleanup did not complete.";
+                    return new PlatformOperationOutcome(false, disconnected.Cancelled, updateStatusText, currentState);
+                }
+            }
+
+            updateStatusText = $"Downloading {latestReleaseCandidate.TagName}...";
+            ExternalStateChanged?.Invoke(this, EventArgs.Empty);
+            await DownloadWithAllowlistedRedirectsAsync(latestReleaseCandidate.DownloadUri, zipPath, latestReleaseCandidate.AssetSizeBytes, cancellationToken);
+
+            updateStatusText = "Verifying SHA-256 digest...";
+            ExternalStateChanged?.Invoke(this, EventArgs.Empty);
+            await using (var verifyStream = File.OpenRead(zipPath))
+            {
+                if (!MacSelfUpdatePlanner.VerifySha256Hex(verifyStream, latestReleaseCandidate.ExpectedSha256Hex))
+                {
+                    throw new InvalidDataException("SHA-256 verification failed for downloaded macOS update.");
+                }
+            }
+
+            updateStatusText = "Extracting and verifying bundle...";
+            ExternalStateChanged?.Invoke(this, EventArgs.Empty);
+            var ditto = await MacAdminShell.RunAsync("/usr/bin/ditto", $"-x -k {QuoteArg(zipPath)} {QuoteArg(extractRoot)}", cancellationToken);
+            if (ditto.ExitCode != 0)
+            {
+                throw new InvalidOperationException("Failed to extract update archive.");
+            }
+
+            var candidatePlist = Path.Combine(
+                extractRoot,
+                MacSelfUpdatePlanner.ReleaseFolderName,
+                MacSelfUpdatePlanner.AppBundleName,
+                "Contents",
+                "Info.plist");
+            var bundleIdResult = await MacAdminShell.RunAsync("/usr/bin/plutil", $"-extract CFBundleIdentifier raw -o - {QuoteArg(candidatePlist)}", cancellationToken);
+            var shortVerResult = await MacAdminShell.RunAsync("/usr/bin/plutil", $"-extract CFBundleShortVersionString raw -o - {QuoteArg(candidatePlist)}", cancellationToken);
+            if (!MacSelfUpdatePlanner.ValidateExtractedBundleStructure(
+                    extractRoot,
+                    latestReleaseCandidate.Version,
+                    bundleIdResult.ExitCode == 0 ? bundleIdResult.StandardOutput : null,
+                    shortVerResult.ExitCode == 0 ? shortVerResult.StandardOutput : null,
+                    out var extractedReleaseFolder,
+                    out var extractedAppBundle,
+                    out var validationError))
+            {
+                throw new InvalidDataException(validationError);
+            }
+
+            var codesign = await MacAdminShell.RunAsync("/usr/bin/codesign", $"--verify --deep --strict {QuoteArg(extractedAppBundle)}", cancellationToken);
+            if (codesign.ExitCode != 0)
+            {
+                throw new InvalidDataException("Downloaded app bundle failed codesign verification.");
+            }
+
+            var target = targetCheck.Target;
+            var targetParent = Path.GetDirectoryName(target.ReplaceTargetPath)!;
+            var stagedPath = Path.Combine(targetParent, $".wgst-staged-{Guid.NewGuid():N}");
+            var sourceToMove = target.IsReleaseFolderLayout ? extractedReleaseFolder : extractedAppBundle;
+            var moveIn = await MacAdminShell.RunAsync("/usr/bin/ditto", $"{QuoteArg(sourceToMove)} {QuoteArg(stagedPath)}", cancellationToken);
+            if (moveIn.ExitCode != 0)
+            {
+                throw new IOException("Unable to stage new version beside existing installation.");
+            }
+
+            var appToOpen = target.IsReleaseFolderLayout
+                ? Path.Combine(target.ReplaceTargetPath, MacSelfUpdatePlanner.AppBundleName)
+                : target.ReplaceTargetPath;
+            var journalPath = Path.Combine(dataDirectory, MacSelfUpdatePlanner.JournalFileName);
+            var scriptPath = Path.Combine(Path.GetTempPath(), $"wgst-apply-update-{Guid.NewGuid():N}.sh");
+            var script = MacSelfUpdatePlanner.BuildApplyUpdateScript(
+                Environment.ProcessId,
+                target.ReplaceTargetPath,
+                stagedPath,
+                appToOpen,
+                journalPath,
+                latestReleaseCandidate.Version);
+            await File.WriteAllTextAsync(scriptPath, script, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false), cancellationToken);
+            File.SetUnixFileMode(scriptPath, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+
+            var startInfo = new ProcessStartInfo
+            {
+                FileName = "/bin/zsh",
+                Arguments = QuoteArg(scriptPath),
+                UseShellExecute = false,
+                CreateNoWindow = true
+            };
+            Process.Start(startInfo);
+
+            updateStatusText = $"Restarting into {latestReleaseCandidate.TagName}...";
+            ExternalStateChanged?.Invoke(this, EventArgs.Empty);
+            requestCleanExitForUpdate?.Invoke();
+            return new PlatformOperationOutcome(true, false, updateStatusText, currentState);
+        }
+        catch (Exception ex)
+        {
+            updateStatusText = $"Update aborted: {ex.Message} Manual upgrade: {MacInstallCommand}";
+            return new PlatformOperationOutcome(false, false, updateStatusText, state);
+        }
+        finally
+        {
+            installInProgress = false;
+            try
+            {
+                if (Directory.Exists(workRoot))
+                {
+                    Directory.Delete(workRoot, recursive: true);
+                }
+            }
+            catch
+            {
+                // Ignore temp cleanup error.
+            }
+
             ExternalStateChanged?.Invoke(this, EventArgs.Empty);
         }
     }
@@ -627,7 +937,10 @@ public sealed class MacPlatformShellBridge : IPlatformShellBridge
         return null;
     }
 
-    private async Task ProbeTunnelPingAsync(string managedIface, CancellationToken cancellationToken)
+    private async Task<bool> ProbeTunnelPingAsync(
+        string managedIface,
+        IReadOnlyList<string> verifiedOrExpectedIps,
+        CancellationToken cancellationToken)
     {
         try
         {
@@ -640,16 +953,21 @@ public sealed class MacPlatformShellBridge : IPlatformShellBridge
             {
                 lastTunnelPingMs = null;
                 lastSourceProbeTimedOut = false;
-                return;
+                return false;
             }
 
+            // Table=off leaves 1.1.1.1 off-tunnel; rotate across AI host IPs that actually traverse utun.
+            var targetIp = verifiedOrExpectedIps.Count > 0
+                ? verifiedOrExpectedIps[pingTargetIndex++ % verifiedOrExpectedIps.Count]
+                : "1.1.1.1";
             var result = await MacAdminShell.RunAsync(
                 "/sbin/ping",
-                $"-c 1 -W 1000 -S {wgIp} 1.1.1.1",
+                $"-c 1 -W 1000 -S {wgIp} {targetIp}",
                 cancellationToken);
             var parsed = NetworkPingOutputParser.Parse((result.StandardOutput + "\n" + result.StandardError).Trim(), result.ExitCode);
             lastTunnelPingMs = parsed.Success ? parsed.RoundTripMs : null;
             lastSourceProbeTimedOut = !parsed.Success;
+            return parsed.Success;
         }
         catch (OperationCanceledException)
         {
@@ -659,8 +977,124 @@ public sealed class MacPlatformShellBridge : IPlatformShellBridge
         {
             lastTunnelPingMs = null;
             lastSourceProbeTimedOut = true;
+            return false;
         }
     }
+
+    private async Task ProbeDnsHealthAsync(AppState currentState, bool tailscaleDetected, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var enabledDomains = currentState.DomainRules
+                .Where(r => r.Enabled && r.Mode == DomainRouteMode.UseWireGuard)
+                .Select(r => r.Domain);
+            lastDnsResolutionHealthy = await DnsHealthProbe.ProbeAiDomainResolutionAsync(
+                resolver,
+                enabledDomains,
+                TimeSpan.FromSeconds(3),
+                cancellationToken);
+
+            IReadOnlyList<string> configuredDns = [];
+            if (!string.IsNullOrWhiteSpace(currentState.SelectedTunnelConfigPath)
+                && File.Exists(currentState.SelectedTunnelConfigPath))
+            {
+                var configText = await File.ReadAllTextAsync(currentState.SelectedTunnelConfigPath, cancellationToken);
+                configuredDns = MacSplitTunnelConfigService.ExtractDnsServers(configText);
+            }
+
+            var scutil = await MacAdminShell.RunAsync("/usr/sbin/scutil", "--dns", cancellationToken);
+            if (scutil.ExitCode == 0)
+            {
+                var analysis = DnsHealthProbe.AnalyzeScutilDns(
+                    scutil.StandardOutput,
+                    configuredDns,
+                    rawFullTunnelActive: !string.IsNullOrWhiteSpace(currentState.ActiveRawTunnelName));
+                lastStaleVpnDnsDetected = analysis.HasStaleVpnDns;
+                lastMagicDnsMissing = tailscaleDetected && !analysis.HasTailscaleMagicDns;
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch
+        {
+            // Leave prior DNS probe reading intact on transient errors.
+        }
+    }
+
+    private async Task DownloadWithAllowlistedRedirectsAsync(
+        Uri initialUri,
+        string destinationPath,
+        long expectedSizeBytes,
+        CancellationToken cancellationToken)
+    {
+        var currentUri = initialUri;
+        for (var hop = 0; hop < 5; hop++)
+        {
+            if (!GitHubReleaseAssetParser.IsAllowedReleaseUri(currentUri))
+            {
+                throw new InvalidOperationException("Download redirect targeted a disallowed host.");
+            }
+
+            using var response = await httpClient.GetAsync(
+                currentUri,
+                HttpCompletionOption.ResponseHeadersRead,
+                cancellationToken);
+            if ((int)response.StatusCode is >= 300 and < 400 && response.Headers.Location is { } location)
+            {
+                currentUri = location.IsAbsoluteUri ? location : new Uri(currentUri, location);
+                continue;
+            }
+
+            response.EnsureSuccessStatusCode();
+            await using var input = await response.Content.ReadAsStreamAsync(cancellationToken);
+            await using var output = new FileStream(destinationPath, FileMode.Create, FileAccess.Write, FileShare.None);
+            var buffer = new byte[81920];
+            long total = 0;
+            int read;
+            while ((read = await input.ReadAsync(buffer, cancellationToken)) > 0)
+            {
+                total += read;
+                if (total > UpdateNetworkLimits.ArchiveBytes || total > expectedSizeBytes + 1024)
+                {
+                    throw new InvalidDataException("Downloaded update archive exceeded expected size.");
+                }
+
+                await output.WriteAsync(buffer.AsMemory(0, read), cancellationToken);
+            }
+
+            if (total != expectedSizeBytes)
+            {
+                throw new InvalidDataException("Downloaded update archive size did not match GitHub metadata.");
+            }
+
+            return;
+        }
+
+        throw new InvalidOperationException("Too many redirects while downloading update.");
+    }
+
+    private static long ReadInterfaceRxBytes(string interfaceName)
+    {
+        try
+        {
+            var nic = NetworkInterface.GetAllNetworkInterfaces()
+                .FirstOrDefault(n => string.Equals(n.Name, interfaceName, StringComparison.OrdinalIgnoreCase));
+            return nic?.GetIPStatistics().BytesReceived ?? 0;
+        }
+        catch
+        {
+            return 0;
+        }
+    }
+
+    private static string QuoteArg(string value) =>
+        "\"" + value
+            .Replace("\\", "\\\\", StringComparison.Ordinal)
+            .Replace("\"", "\\\"", StringComparison.Ordinal)
+            .Replace("$", "\\$", StringComparison.Ordinal)
+            .Replace("`", "\\`", StringComparison.Ordinal) + "\"";
 
     private static bool DetectTailscaleInterface(string? managedWireGuardIface)
     {

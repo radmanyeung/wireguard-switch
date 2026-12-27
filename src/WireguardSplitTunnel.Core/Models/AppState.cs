@@ -39,7 +39,10 @@ public sealed record AppState(
     bool IncludeGoogleAccountAuth = true,
     string UiLanguage = "zh-Hant",
     bool CloseToTrayEnabled = true,
-    bool AiSplitStateInitialized = false)
+    bool AiSplitStateInitialized = false,
+    MacHealMode MacHealMode = MacHealMode.Prompt,
+    int RouteRefreshMinutes = 10,
+    List<TunnelProfileMetadata>? TunnelProfiles = null)
 {
     public List<BypassRouteChange> BypassRouteChanges { get; init; } = BypassRouteChanges ?? [];
     public List<SoftwareLearnedDestinations> SoftwareLearnedDestinations { get; init; } = SoftwareLearnedDestinations ?? [];
@@ -62,6 +65,18 @@ public sealed record AppState(
     public List<DomainRule> CustomDomainRules { get; init; } = CustomDomainRules ?? [];
 
     public string UiLanguage { get; init; } = LocalizationCatalog.NormalizeLanguageCode(UiLanguage);
+
+    public List<TunnelProfileMetadata> TunnelProfiles { get; init; } = TunnelProfiles ?? [];
+
+    public int RouteRefreshMinutes { get; init; } = NormalizeRouteRefreshMinutes(RouteRefreshMinutes);
+
+    public static int NormalizeRouteRefreshMinutes(int minutes) =>
+        minutes switch
+        {
+            5 => 5,
+            30 => 30,
+            _ => 10
+        };
 }
 
 public sealed record ManagedRouteEntry(
@@ -122,3 +137,18 @@ public sealed record MacDomainProfileAssignment(
     string Domain,
     string ProfileId,
     bool Enabled = true);
+
+public enum MacHealMode
+{
+    Off = 0,
+    Prompt = 1,
+    Auto = 2
+}
+
+public sealed record TunnelProfileMetadata(
+    string ConfigPath,
+    string? DisplayName = null,
+    string? RegionTag = null,
+    bool IsFavorite = false,
+    double? LastLatencyMs = null,
+    DateTimeOffset? LastProbedAt = null);

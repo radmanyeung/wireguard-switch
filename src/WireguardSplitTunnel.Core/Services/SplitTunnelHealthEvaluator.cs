@@ -8,7 +8,8 @@ public enum ConnectionLifecycleState
     Connected = 3,
     BlockedByExitNode = 4,
     RouteApplyFailed = 5,
-    Disconnecting = 6
+    Disconnecting = 6,
+    Degraded = 7
 }
 
 public enum HealthCheckStatus
@@ -38,7 +39,14 @@ public sealed record SplitTunnelHealthInput(
     bool SourceProbeTimedOut = false,
     string? DefaultRouteInterface = null,
     bool TailscaleInterfaceDetected = false,
-    bool HasPendingDnsCleanupDebt = false);
+    bool HasPendingDnsCleanupDebt = false,
+    bool TunnelStalled = false,
+    int? HandshakeAgeSeconds = null,
+    bool? DnsResolutionHealthy = null,
+    bool StaleVpnDnsDetected = false,
+    bool MagicDnsExpectedButMissing = false,
+    int MissingRouteCount = 0,
+    int PendingNewIpCount = 0);
 
 public sealed record SplitTunnelHealthSnapshot(
     ConnectionLifecycleState LifecycleState,
@@ -51,8 +59,19 @@ public static class SplitTunnelHealthEvaluator
     {
         ArgumentNullException.ThrowIfNull(input);
 
+        var liveExitNodeConflict = input.ManagedInterfaceUp
+            && DefaultRouteInspector.IsVpnInterface(input.DefaultRouteInterface)
+            && !string.Equals(
+                input.DefaultRouteInterface?.Trim(),
+                input.ManagedInterfaceName?.Trim(),
+                StringComparison.OrdinalIgnoreCase);
+
         var exitNodeConflict = input.LastStartBlockedByExitNode
+            || liveExitNodeConflict
             || DefaultRouteInspector.IsVpnInterface(input.DefaultRouteInterface);
+
+        var hasMissingRoutes = input.MissingRouteCount > 0
+            || (input.ExpectedRouteCount > 0 && input.VerifiedRouteCount < input.ExpectedRouteCount);
 
         ConnectionLifecycleState lifecycle;
         if (input.IsDisconnecting)
@@ -79,7 +98,12 @@ public static class SplitTunnelHealthEvaluator
         else if (input.ManagedInterfaceUp
                  && (input.ExpectedRouteCount == 0 || input.VerifiedRouteCount > 0))
         {
-            lifecycle = ConnectionLifecycleState.Connected;
+            lifecycle = (input.TunnelStalled
+                         || liveExitNodeConflict
+                         || hasMissingRoutes
+                         || input.DnsResolutionHealthy == false)
+                ? ConnectionLifecycleState.Degraded
+                : ConnectionLifecycleState.Connected;
         }
         else
         {
@@ -87,7 +111,7 @@ public static class SplitTunnelHealthEvaluator
         }
 
         var tunnelItem = BuildTunnelItem(input, lifecycle);
-        var tailscaleItem = BuildTailscaleItem(input, exitNodeConflict, lifecycle);
+        var tailscaleItem = BuildTailscaleItem(input, exitNodeConflict, liveExitNodeConflict, lifecycle);
         var dnsItem = BuildDnsItem(input);
         var routesItem = BuildRoutesItem(input, lifecycle);
 
@@ -110,15 +134,35 @@ public static class SplitTunnelHealthEvaluator
         if (input.ManagedInterfaceUp)
         {
             var iface = string.IsNullOrWhiteSpace(input.ManagedInterfaceName) ? "wgst-split" : input.ManagedInterfaceName;
+            if (input.TunnelStalled)
+            {
+                var suffix = input.HandshakeAgeSeconds.HasValue
+                    ? $"stalled · handshake {input.HandshakeAgeSeconds.Value}s"
+                    : "stalled · no traffic/probe";
+                return new HealthCheckItem("tunnel", HealthCheckStatus.Error, $"{iface} · {suffix}");
+            }
+
             if (input.SourceProbeTimedOut)
             {
                 return new HealthCheckItem("tunnel", HealthCheckStatus.Warning, $"{iface} up · probe timeout");
             }
 
-            var detail = input.TunnelPingMs.HasValue
-                ? $"{iface} · {input.TunnelPingMs.Value:0} ms"
-                : $"{iface} up";
-            return new HealthCheckItem("tunnel", HealthCheckStatus.Healthy, detail);
+            var detailParts = new List<string> { iface };
+            if (input.TunnelPingMs.HasValue)
+            {
+                detailParts.Add($"{input.TunnelPingMs.Value:0} ms");
+            }
+            else
+            {
+                detailParts.Add("up");
+            }
+
+            if (input.HandshakeAgeSeconds.HasValue)
+            {
+                detailParts.Add($"hs {input.HandshakeAgeSeconds.Value}s");
+            }
+
+            return new HealthCheckItem("tunnel", HealthCheckStatus.Healthy, string.Join(" · ", detailParts));
         }
 
         return new HealthCheckItem("tunnel", HealthCheckStatus.Standby, "standby");
@@ -127,6 +171,7 @@ public static class SplitTunnelHealthEvaluator
     private static HealthCheckItem BuildTailscaleItem(
         SplitTunnelHealthInput input,
         bool exitNodeConflict,
+        bool liveExitNodeConflict,
         ConnectionLifecycleState lifecycle)
     {
         if (exitNodeConflict)
@@ -134,26 +179,52 @@ public static class SplitTunnelHealthEvaluator
             var iface = string.IsNullOrWhiteSpace(input.DefaultRouteInterface)
                 ? "utun"
                 : input.DefaultRouteInterface.Trim();
-            var status = lifecycle == ConnectionLifecycleState.BlockedByExitNode
+            var status = lifecycle == ConnectionLifecycleState.BlockedByExitNode || liveExitNodeConflict
                 ? HealthCheckStatus.Error
                 : HealthCheckStatus.Warning;
-            return new HealthCheckItem("tailscale", status, $"Exit Node active ({iface})");
+            var label = liveExitNodeConflict
+                ? $"Exit Node activated mid-session ({iface})"
+                : $"Exit Node active ({iface})";
+            return new HealthCheckItem("tailscale", status, label);
         }
 
-        var defaultRoute = string.IsNullOrWhiteSpace(input.DefaultRouteInterface)
+        if (input.MagicDnsExpectedButMissing)
+        {
+            var defaultRoute = string.IsNullOrWhiteSpace(input.DefaultRouteInterface)
+                ? "normal"
+                : input.DefaultRouteInterface.Trim();
+            return new HealthCheckItem("tailscale", HealthCheckStatus.Warning, $"MagicDNS missing · {defaultRoute}");
+        }
+
+        var defaultIface = string.IsNullOrWhiteSpace(input.DefaultRouteInterface)
             ? "normal"
             : input.DefaultRouteInterface.Trim();
-        var label = input.TailscaleInterfaceDetected
-            ? $"Coexist OK · Exit Node off · {defaultRoute}"
-            : $"Exit Node off · {defaultRoute}";
-        return new HealthCheckItem("tailscale", HealthCheckStatus.Healthy, label);
+        var okLabel = input.TailscaleInterfaceDetected
+            ? $"Coexist OK · Exit Node off · {defaultIface}"
+            : $"Exit Node off · {defaultIface}";
+        return new HealthCheckItem("tailscale", HealthCheckStatus.Healthy, okLabel);
     }
 
     private static HealthCheckItem BuildDnsItem(SplitTunnelHealthInput input)
     {
+        if (input.DnsResolutionHealthy == false)
+        {
+            return new HealthCheckItem("dns", HealthCheckStatus.Error, "AI DNS resolution failed");
+        }
+
         if (input.HasPendingDnsCleanupDebt)
         {
             return new HealthCheckItem("dns", HealthCheckStatus.Warning, "Pending DNS cleanup");
+        }
+
+        if (input.StaleVpnDnsDetected)
+        {
+            return new HealthCheckItem("dns", HealthCheckStatus.Warning, "Stale VPN DNS detected in system resolvers");
+        }
+
+        if (input.MagicDnsExpectedButMissing)
+        {
+            return new HealthCheckItem("dns", HealthCheckStatus.Warning, "Tailscale active · MagicDNS resolver missing");
         }
 
         return new HealthCheckItem("dns", HealthCheckStatus.Healthy, "Table=off · System DNS / MagicDNS preserved");
@@ -168,14 +239,23 @@ public static class SplitTunnelHealthEvaluator
             return new HealthCheckItem("routes", HealthCheckStatus.Error, $"0 / {input.ExpectedRouteCount} /32 routes active");
         }
 
-        if (lifecycle == ConnectionLifecycleState.Connected)
+        if (lifecycle is ConnectionLifecycleState.Connected or ConnectionLifecycleState.Degraded)
         {
-            if (input.ExpectedRouteCount > 0 && input.VerifiedRouteCount < input.ExpectedRouteCount)
+            var missing = Math.Max(input.MissingRouteCount, Math.Max(0, input.ExpectedRouteCount - input.VerifiedRouteCount));
+            if (missing > 0)
+            {
+                var detail = input.PendingNewIpCount > 0
+                    ? $"{input.VerifiedRouteCount} / {input.ExpectedRouteCount} verified · {missing} missing · +{input.PendingNewIpCount} new"
+                    : $"{input.VerifiedRouteCount} / {input.ExpectedRouteCount} /32 routes verified · {missing} missing";
+                return new HealthCheckItem("routes", HealthCheckStatus.Warning, detail);
+            }
+
+            if (input.PendingNewIpCount > 0)
             {
                 return new HealthCheckItem(
                     "routes",
                     HealthCheckStatus.Warning,
-                    $"{input.VerifiedRouteCount} / {input.ExpectedRouteCount} /32 routes verified");
+                    $"{input.VerifiedRouteCount} verified · +{input.PendingNewIpCount} new IPs");
             }
 
             return new HealthCheckItem(
@@ -197,7 +277,7 @@ public static class SplitTunnelHealthEvaluator
             return HealthCheckStatus.Error;
         }
 
-        if (lifecycle == ConnectionLifecycleState.BlockedByExitNode
+        if (lifecycle is ConnectionLifecycleState.BlockedByExitNode or ConnectionLifecycleState.Degraded
             || items.Any(item => item.Status == HealthCheckStatus.Warning))
         {
             return HealthCheckStatus.Warning;
@@ -217,11 +297,18 @@ public static class MacNetstatRouteVerifier
     public static int CountVerifiedHostRoutes(
         string netstatOutput,
         string expectedInterface,
+        IEnumerable<string> expectedIpv4Addresses) =>
+        GetVerifiedHostRoutes(netstatOutput, expectedInterface, expectedIpv4Addresses).Count;
+
+    public static IReadOnlySet<string> GetVerifiedHostRoutes(
+        string netstatOutput,
+        string expectedInterface,
         IEnumerable<string> expectedIpv4Addresses)
     {
+        var matched = new HashSet<string>(StringComparer.Ordinal);
         if (string.IsNullOrWhiteSpace(netstatOutput) || string.IsNullOrWhiteSpace(expectedInterface))
         {
-            return 0;
+            return matched;
         }
 
         var expectedSet = expectedIpv4Addresses
@@ -230,10 +317,9 @@ public static class MacNetstatRouteVerifier
             .ToHashSet(StringComparer.Ordinal);
         if (expectedSet.Count == 0)
         {
-            return 0;
+            return matched;
         }
 
-        var matched = new HashSet<string>(StringComparer.Ordinal);
         var ifaceTarget = expectedInterface.Trim();
 
         foreach (var rawLine in netstatOutput.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries))
@@ -263,6 +349,6 @@ public static class MacNetstatRouteVerifier
             }
         }
 
-        return matched.Count;
+        return matched;
     }
 }

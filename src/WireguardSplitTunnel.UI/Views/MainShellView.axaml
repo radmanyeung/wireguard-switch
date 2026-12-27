@@ -29,7 +29,7 @@
             </Border>
             <StackPanel VerticalAlignment="Center">
               <TextBlock Text="WireGuard Switch" FontSize="14" FontWeight="SemiBold" />
-              <TextBlock Text="v0.3.0" FontSize="11" Foreground="{DynamicResource MutedForegroundBrush}" />
+              <TextBlock Text="{Binding AppVersionBadgeText}" FontSize="11" Foreground="{DynamicResource MutedForegroundBrush}" />
             </StackPanel>
           </StackPanel>
 
@@ -143,6 +143,42 @@
                               HorizontalAlignment="Left"
                               Padding="10,4" />
                     </StackPanel>
+                  </Border>
+
+                  <!-- Live Mid-Session Exit Node Conflict Banner -->
+                  <Border IsVisible="{Binding HasLiveExitNodeBanner}"
+                          CornerRadius="8"
+                          Padding="12,10"
+                          BorderThickness="1"
+                          Background="{DynamicResource ErrorTintBrush}"
+                          BorderBrush="{DynamicResource ErrorTextBrush}">
+                    <StackPanel Spacing="4">
+                      <TextBlock Text="{Binding LiveExitNodeBannerTitle}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource ErrorTextBrush}" />
+                      <TextBlock Text="{Binding LiveExitNodeBannerBody}" FontSize="12" TextWrapping="Wrap" />
+                    </StackPanel>
+                  </Border>
+
+                  <!-- Route Drift / Stall Self-Heal Banner -->
+                  <Border IsVisible="{Binding HasHealBanner}"
+                          CornerRadius="8"
+                          Padding="12,10"
+                          BorderThickness="1"
+                          Background="{DynamicResource WarningTintBrush}"
+                          BorderBrush="{DynamicResource WarningTextBrush}">
+                    <Grid ColumnDefinitions="*,Auto">
+                      <StackPanel Grid.Column="0" Spacing="2" Margin="0,0,10,0">
+                        <TextBlock Text="{Binding HealBannerTitle}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource WarningTextBrush}" />
+                        <TextBlock Text="{Binding HealBannerBody}" FontSize="11" TextWrapping="Wrap" />
+                      </StackPanel>
+                      <Button Grid.Column="1"
+                              Content="{Binding HealActionButtonText}"
+                              Command="{Binding HealRoutesCommand}"
+                              Background="{DynamicResource PrimaryAccentBrush}"
+                              Foreground="White"
+                              FontWeight="SemiBold"
+                              Padding="12,6"
+                              VerticalAlignment="Center" />
+                    </Grid>
                   </Border>
 
                   <Separator Background="{DynamicResource CardBorderBrush}" Height="1" />
@@ -727,12 +763,20 @@
                         </StackPanel>
                         <TextBlock Text="{Binding UpdateStatusText}" FontSize="11" Foreground="{DynamicResource MutedForegroundBrush}" TextWrapping="Wrap" />
                       </StackPanel>
-                      <Button Grid.Column="1"
-                              Content="{Binding Text.CheckUpdate}"
-                              Command="{Binding CheckForUpdatesCommand}"
-                              IsEnabled="{Binding CheckUpdateEnabled}"
-                              Padding="12,6"
-                              VerticalAlignment="Center" />
+                      <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                        <Button Content="{Binding Text.InstallUpdate}"
+                                Command="{Binding InstallUpdateCommand}"
+                                IsVisible="{Binding CanInstallMacUpdate}"
+                                IsEnabled="{Binding InstallUpdateButtonEnabled}"
+                                Background="{DynamicResource PrimaryAccentBrush}"
+                                Foreground="White"
+                                FontWeight="SemiBold"
+                                Padding="12,6" />
+                        <Button Content="{Binding Text.CheckUpdate}"
+                                Command="{Binding CheckForUpdatesCommand}"
+                                IsEnabled="{Binding CheckUpdateEnabled}"
+                                Padding="12,6" />
+                      </StackPanel>
                     </Grid>
                     <CheckBox IsVisible="{Binding AutoUpdateConfigurable}"
                               IsEnabled="{Binding AutoUpdateInteractive}"
@@ -740,6 +784,34 @@
                               Content="{Binding Text.SettingsAutoUpdate}" />
                   </StackPanel>
                 </Border>
+              </StackPanel>
+            </Border>
+
+            <!-- Stability & Self-Healing Card -->
+            <Border Classes="card">
+              <StackPanel Spacing="12">
+                <TextBlock Text="{Binding Text.SettingsHealTitle}" FontSize="14" FontWeight="SemiBold" />
+
+                <Grid ColumnDefinitions="*,*">
+                  <StackPanel Grid.Column="0" Spacing="6" Margin="0,0,7,0" IsVisible="{Binding IsMacOs}">
+                    <TextBlock Text="{Binding Text.SettingsHealMode}" FontSize="12" Foreground="{DynamicResource MutedForegroundBrush}" />
+                    <ComboBox ItemsSource="{Binding HealModes}"
+                              SelectedItem="{Binding SelectedHealMode, Mode=TwoWay}"
+                              HorizontalAlignment="Stretch" />
+                  </StackPanel>
+                  <StackPanel Grid.Column="1" Spacing="6" Margin="7,0,0,0">
+                    <TextBlock Text="{Binding Text.SettingsRefreshInterval}" FontSize="12" Foreground="{DynamicResource MutedForegroundBrush}" />
+                    <ComboBox ItemsSource="{Binding RefreshIntervals}"
+                              SelectedItem="{Binding SelectedRefreshInterval, Mode=TwoWay}"
+                              HorizontalAlignment="Stretch" />
+                  </StackPanel>
+                </Grid>
+
+                <TextBlock IsVisible="{Binding IsMacOs}"
+                           Text="{Binding Text.SettingsHealModeDesc}"
+                           FontSize="11"
+                           Foreground="{DynamicResource MutedForegroundBrush}"
+                           TextWrapping="Wrap" />
               </StackPanel>
             </Border>
 

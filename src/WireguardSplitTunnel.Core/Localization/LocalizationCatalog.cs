@@ -139,7 +139,33 @@ public static class LocalizationCatalog
             ["tray.tailscale_ok"] = "Tailscale 共存正常",
             ["tray.tailscale_standby"] = "Tailscale 正常待機",
             ["tray.tailscale_conflict"] = "Exit Node 衝突",
-            ["tray.no_routes"] = "0 條 AI 路由生效"
+            ["tray.no_routes"] = "0 條 AI 路由生效",
+            ["tray.heal_routes"] = "修復 AI 路由（1 次密碼）",
+            ["tray.degraded"] = "需修復 · 檢查路由或隧道",
+
+            // v0.4.0 Stability, Self-Healing & Mac In-App Update
+            ["status.degraded"] = "需注意 · 建議修復連線",
+            ["desc.degraded"] = "隧道仍在線，但偵測到路由缺失、DNS 異常、斷流或 Exit Node 衝突。",
+            ["action.heal_routes_mac"] = "修復 AI 路由（1 次密碼）",
+            ["action.heal_routes_win"] = "修復 AI 路由",
+            ["action.install_update"] = "立即更新",
+            ["heal.banner_title"] = "偵測到 AI 路由或隧道需要修復",
+            ["heal.banner_missing"] = "缺失 {0} 條 AI /32 路由",
+            ["heal.banner_new_ips"] = "發現 {0} 個新 AI IP",
+            ["heal.banner_tunnel_missing"] = "wgst-split 隧道已中斷（將重新啟動）",
+            ["heal.banner_stalled"] = "隧道暫無回應／收發停滯，建議修復或重連",
+            ["heal.exit_node_live_title"] = "偵測到連線中途開啟 Exit Node",
+            ["heal.exit_node_live_body"] = "目前預設路由已改為另一條 VPN（可能為 Tailscale Exit Node），建議先關閉 Exit Node 或中斷 AI 分流。",
+            ["settings.heal_title"] = "穩定性與自動修復",
+            ["settings.heal_mode"] = "macOS 修復模式",
+            ["settings.heal_mode_desc_mac"] = "「提示我」只在你按下時彈 1 次密碼；「自動」僅在喚醒或轉網絡後觸發（每 10 分鐘最多 1 次）。",
+            ["settings.heal_mode_off"] = "關閉（只作偵測）",
+            ["settings.heal_mode_prompt"] = "提示我（建議）",
+            ["settings.heal_mode_auto"] = "自動（限喚醒／轉網絡後）",
+            ["settings.refresh_interval"] = "AI IP 漂移檢查頻率",
+            ["settings.refresh_5m"] = "每 5 分鐘",
+            ["settings.refresh_10m"] = "每 10 分鐘",
+            ["settings.refresh_30m"] = "每 30 分鐘"
         };
 
     private static readonly IReadOnlyDictionary<string, string> EnglishStrings =
@@ -274,7 +300,33 @@ public static class LocalizationCatalog
             ["tray.tailscale_ok"] = "Tailscale coexist OK",
             ["tray.tailscale_standby"] = "Tailscale standby",
             ["tray.tailscale_conflict"] = "Exit Node conflict",
-            ["tray.no_routes"] = "0 AI routes applied"
+            ["tray.no_routes"] = "0 AI routes applied",
+            ["tray.heal_routes"] = "Repair AI Routes (1 Password)",
+            ["tray.degraded"] = "Needs repair · check tunnel/routes",
+
+            // v0.4.0 Stability, Self-Healing & Mac In-App Update
+            ["status.degraded"] = "Degraded · Repair Recommended",
+            ["desc.degraded"] = "Tunnel is up, but missing routes, DNS failure, stall, or an Exit Node conflict was detected.",
+            ["action.heal_routes_mac"] = "Repair AI Routes (1 Password)",
+            ["action.heal_routes_win"] = "Repair AI Routes",
+            ["action.install_update"] = "Install Update",
+            ["heal.banner_title"] = "AI routes or tunnel need repair",
+            ["heal.banner_missing"] = "{0} AI /32 route(s) missing",
+            ["heal.banner_new_ips"] = "{0} new AI IP(s) detected",
+            ["heal.banner_tunnel_missing"] = "wgst-split tunnel dropped (will reconnect)",
+            ["heal.banner_stalled"] = "Tunnel appears stalled; repair or reconnect recommended",
+            ["heal.exit_node_live_title"] = "Exit Node Activated Mid-Session",
+            ["heal.exit_node_live_body"] = "Another VPN (such as Tailscale Exit Node) took over the default route. Turn off Exit Node or disconnect AI split tunnel.",
+            ["settings.heal_title"] = "Stability & Self-Healing",
+            ["settings.heal_mode"] = "macOS Repair Mode",
+            ["settings.heal_mode_desc_mac"] = "Prompt asks only when you click (1 password). Auto runs only after wake or network change (max once per 10 min).",
+            ["settings.heal_mode_off"] = "Off (detect only)",
+            ["settings.heal_mode_prompt"] = "Prompt me (recommended)",
+            ["settings.heal_mode_auto"] = "Auto (wake / network change only)",
+            ["settings.refresh_interval"] = "AI IP Drift Check Interval",
+            ["settings.refresh_5m"] = "Every 5 min",
+            ["settings.refresh_10m"] = "Every 10 min",
+            ["settings.refresh_30m"] = "Every 30 min"
         };
 
     public static IReadOnlyCollection<string> ZhHantKeys => ZhHantStrings.Keys.ToArray();

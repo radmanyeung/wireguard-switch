@@ -5,6 +5,21 @@ Windows GUI tool to manage split tunnel for domain rules + software rules with W
 An Apple Silicon macOS release is also available for tunnel control, domain
 routes, and network monitoring.
 
+## What's new in v0.4.0 (Network Stability & Mac In-App Updates)
+
+- **Wake & network-change self-healing**: Automatically checks AI `/32` routes
+  and domain IP drift after sleep/wake, network changes, default-route changes,
+  and on a configurable 5 / 10 / 30 minute interval.
+- **Prompt-first macOS repair**: Defaults to **Prompt me** (1 password batch on
+  click), with optional **Auto** limited to wake/network changes (10 min
+  cooldown). Windows repairs silently using its existing elevated pipeline.
+- **Tunnel stall & DNS / MagicDNS health**: Detects silent stalls (macOS AI-IP
+  ping + RX counter inactivity; Windows `latest-handshakes` age), stale VPN
+  DNS, missing MagicDNS, and mid-session Tailscale Exit Node conflicts.
+- **macOS in-app updater**: Verifies GitHub Releases SHA-256 digest, bundle
+  identity/version, and `codesign`, disconnects cleanly before replacing, and
+  rolls back automatically on failure.
+
 ## What's new in v0.3.0 (Unified Avalonia UI)
 
 - **Shared cross-platform Dashboard**: Both macOS and Windows now share one

@@ -1,10 +1,12 @@
 using System.Diagnostics;
+using System.Reflection;
 using System.Runtime.Versioning;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Threading;
 using WireguardSplitTunnel.Core.Models;
 using WireguardSplitTunnel.Core.Services;
+using WireguardSplitTunnel.Core.Updates;
 using WireguardSplitTunnel.MacApp.Services;
 using WireguardSplitTunnel.UI.Abstractions;
 using WireguardSplitTunnel.UI.ViewModels;
@@ -40,7 +42,8 @@ public partial class MainWindow : Window, IApplicationLifecycleController
                 appState = updated;
                 stateStore.Save(appState);
             },
-            currentState => RuleStateMutations.CloneForAppliedRollback(appState, appliedStateStore.Load()));
+            currentState => RuleStateMutations.CloneForAppliedRollback(appState, appliedStateStore.Load()),
+            () => Dispatcher.UIThread.Post(() => { _ = RequestQuitAndRestoreAsync(); }));
 
         appState = bridge.ReconcileStartupState(appState);
         ViewModel = new MainShellViewModel(bridge, enableBackgroundTimers: true)
@@ -48,6 +51,16 @@ public partial class MainWindow : Window, IApplicationLifecycleController
             LifecycleController = this
         };
         DataContext = ViewModel;
+
+        var currentRaw = VersionDisplay.FromAssembly(Assembly.GetExecutingAssembly()).TrimStart('v', 'V');
+        if (SemanticVersion.TryParseNormalized(currentRaw, out var currentVersion))
+        {
+            var updateNotice = MacSelfUpdatePlanner.ReconcileStartupUpdateJournal(dataDirectory, currentVersion);
+            if (!string.IsNullOrWhiteSpace(updateNotice))
+            {
+                ViewModel.AppendLog(updateNotice);
+            }
+        }
 
         _ = ViewModel.RefreshHealthAsync();
     }

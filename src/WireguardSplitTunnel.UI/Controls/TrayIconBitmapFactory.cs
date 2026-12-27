@@ -15,7 +15,7 @@ public static class TrayIconBitmapFactory
         {
             ConnectionLifecycleState.Connected => ((byte)16, (byte)185, (byte)129),
             ConnectionLifecycleState.Connecting or ConnectionLifecycleState.Verifying or ConnectionLifecycleState.Disconnecting => ((byte)59, (byte)130, (byte)246),
-            ConnectionLifecycleState.BlockedByExitNode => ((byte)245, (byte)158, (byte)11),
+            ConnectionLifecycleState.BlockedByExitNode or ConnectionLifecycleState.Degraded => ((byte)245, (byte)158, (byte)11),
             ConnectionLifecycleState.RouteApplyFailed => ((byte)239, (byte)68, (byte)68),
             _ => ((byte)148, (byte)163, (byte)184)
         };

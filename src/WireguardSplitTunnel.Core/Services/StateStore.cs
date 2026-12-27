@@ -131,7 +131,12 @@ public sealed class StateStore
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToList(),
             CustomDomainRules = state.CustomDomainRules ?? [],
-            UiLanguage = LocalizationCatalog.NormalizeLanguageCode(state.UiLanguage)
+            UiLanguage = LocalizationCatalog.NormalizeLanguageCode(state.UiLanguage),
+            MacHealMode = Enum.IsDefined(state.MacHealMode) ? state.MacHealMode : MacHealMode.Prompt,
+            RouteRefreshMinutes = AppState.NormalizeRouteRefreshMinutes(state.RouteRefreshMinutes),
+            TunnelProfiles = (state.TunnelProfiles ?? [])
+                .Where(p => p is not null && !string.IsNullOrWhiteSpace(p.ConfigPath))
+                .ToList()
         };
     }
 

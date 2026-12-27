@@ -1,10 +1,13 @@
 using System.Collections.ObjectModel;
+using System.Net.NetworkInformation;
+using System.Reflection;
 using Avalonia.Controls;
 using Avalonia.Media;
 using Avalonia.Threading;
 using WireguardSplitTunnel.Core.Localization;
 using WireguardSplitTunnel.Core.Models;
 using WireguardSplitTunnel.Core.Services;
+using WireguardSplitTunnel.Core.Updates;
 using WireguardSplitTunnel.UI.Abstractions;
 
 namespace WireguardSplitTunnel.UI.ViewModels;
@@ -15,6 +18,16 @@ public sealed record ConfigOptionViewModel(string Path, string DisplayName, stri
 }
 
 public sealed record LanguageOptionViewModel(string Code, string DisplayName)
+{
+    public override string ToString() => DisplayName;
+}
+
+public sealed record HealModeOptionViewModel(MacHealMode Mode, string DisplayName)
+{
+    public override string ToString() => DisplayName;
+}
+
+public sealed record RefreshIntervalOptionViewModel(int Minutes, string DisplayName)
 {
     public override string ToString() => DisplayName;
 }
@@ -306,6 +319,8 @@ public sealed class MainShellViewModel : ViewModelBase, IDisposable
     private readonly IPlatformShellBridge bridge;
     private readonly LocalizationService localization;
     private readonly LightweightTrafficSampler trafficSampler;
+    private readonly WakeAndNetworkChangeMonitor wakeMonitor;
+    private readonly AiRouteRepairPlanner repairPlanner;
     private readonly bool enableBackgroundTimers;
     private readonly DispatcherTimer? trafficTimer;
     private readonly DispatcherTimer? monitorTimer;
@@ -313,6 +328,16 @@ public sealed class MainShellViewModel : ViewModelBase, IDisposable
     private AppState appState;
     private SplitRuleSelectionSnapshot appliedSnapshot;
     private SplitTunnelHealthSnapshot healthSnapshot;
+    private RouteDriftReport? pendingDriftReport;
+    private string? lastDefaultRouteInterface;
+    private bool lastTunnelStalled;
+    private bool lastLiveExitNodeConflict;
+    private int lastHealthMissingCount;
+    private int lastHealthPendingNewIpCount;
+    private bool driftCheckBusy;
+    private bool healInProgress;
+    private bool installUpdateBusy;
+    private bool networkChangeHooked;
     private IReadOnlyList<NetworkActivityRow> lastMonitorRows = [];
     private int selectedTabIndex;
     private bool isMainWindowVisible = true;
@@ -341,6 +366,8 @@ public sealed class MainShellViewModel : ViewModelBase, IDisposable
     private IReadOnlyList<NetworkGraphSample> sparklineSamples = [];
     private ConfigOptionViewModel? selectedConfig;
     private LanguageOptionViewModel? selectedLanguage;
+    private HealModeOptionViewModel? selectedHealMode;
+    private RefreshIntervalOptionViewModel? selectedRefreshInterval;
     private string? selectedExtraFolder;
     private bool monitorRefreshBusy;
     private bool healthRefreshBusy;
@@ -350,7 +377,9 @@ public sealed class MainShellViewModel : ViewModelBase, IDisposable
     public MainShellViewModel(
         IPlatformShellBridge bridge,
         bool enableBackgroundTimers = true,
-        LightweightTrafficSampler? trafficSampler = null)
+        LightweightTrafficSampler? trafficSampler = null,
+        WakeAndNetworkChangeMonitor? wakeMonitor = null,
+        AiRouteRepairPlanner? repairPlanner = null)
     {
         this.bridge = bridge ?? throw new ArgumentNullException(nameof(bridge));
         this.enableBackgroundTimers = enableBackgroundTimers;
@@ -361,6 +390,13 @@ public sealed class MainShellViewModel : ViewModelBase, IDisposable
         Text = new UiTextViewModel(localization, bridge.Platform == UiPlatformKind.MacOS);
         appliedSnapshot = PendingRouteDeltaTracker.CaptureSnapshot(appState);
 
+        this.wakeMonitor = wakeMonitor ?? new WakeAndNetworkChangeMonitor(
+            periodicInterval: TimeSpan.FromMinutes(AppState.NormalizeRouteRefreshMinutes(appState.RouteRefreshMinutes)));
+        this.repairPlanner = repairPlanner ?? new AiRouteRepairPlanner();
+
+        AppVersionBadgeText = "v" + VersionDisplay.FromAssembly(
+            Assembly.GetEntryAssembly() ?? Assembly.GetExecutingAssembly()).TrimStart('v', 'V');
+
         Languages =
         [
             new LanguageOptionViewModel(LocalizationCatalog.TraditionalChinese, "繁體中文 (Traditional Chinese)"),
@@ -369,6 +405,11 @@ public sealed class MainShellViewModel : ViewModelBase, IDisposable
         selectedLanguage = Languages.FirstOrDefault(option =>
             string.Equals(option.Code, localization.CurrentLanguage, StringComparison.Ordinal))
             ?? Languages[0];
+
+        HealModes = BuildHealModeOptions();
+        selectedHealMode = HealModes.FirstOrDefault(o => o.Mode == appState.MacHealMode) ?? HealModes[1];
+        RefreshIntervals = BuildRefreshIntervalOptions();
+        selectedRefreshInterval = RefreshIntervals.FirstOrDefault(o => o.Minutes == appState.RouteRefreshMinutes) ?? RefreshIntervals[1];
 
         ConfigOptions = [];
         ExtraFolders = [];
@@ -408,6 +449,8 @@ public sealed class MainShellViewModel : ViewModelBase, IDisposable
         AddSoftwareRuleCommand = new AsyncRelayCommand(AddSoftwareRuleAsync, () => SupportsSoftwareRules);
         RunConfigTestCommand = new AsyncRelayCommand(RunConfigTestAsync, () => SupportsConfigTest);
         CheckForUpdatesCommand = new AsyncRelayCommand(CheckForUpdatesAsync);
+        InstallUpdateCommand = new AsyncRelayCommand(InstallUpdateAsync, () => InstallUpdateButtonEnabled);
+        HealRoutesCommand = new AsyncRelayCommand(HealRoutesNowAsync, () => !healInProgress);
         SetAutoUpdateCommand = new AsyncRelayCommand(async () => await bridge.SetAutoUpdateEnabledAsync(appState, AutoUpdateEnabled));
         ToggleAdvancedCommand = new RelayCommand(() => IsAdvancedExpanded = !IsAdvancedExpanded);
         SetMonitorFilterAllCommand = new RelayCommand(() => MonitorFilter = "all");
@@ -442,6 +485,16 @@ public sealed class MainShellViewModel : ViewModelBase, IDisposable
 
             monitorTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
             monitorTimer.Tick += OnMonitorTimerTick;
+
+            try
+            {
+                NetworkChange.NetworkAddressChanged += OnOsNetworkAddressChanged;
+                networkChangeHooked = true;
+            }
+            catch
+            {
+                // Non-fatal on restricted environments.
+            }
         }
     }
 
@@ -489,6 +542,12 @@ public sealed class MainShellViewModel : ViewModelBase, IDisposable
 
     public IReadOnlyList<LanguageOptionViewModel> Languages { get; }
 
+    public ObservableCollection<HealModeOptionViewModel> HealModes { get; private set; }
+
+    public ObservableCollection<RefreshIntervalOptionViewModel> RefreshIntervals { get; private set; }
+
+    public string AppVersionBadgeText { get; }
+
     public RelayCommand SelectDashboardCommand { get; }
     public RelayCommand SelectRulesCommand { get; }
     public RelayCommand SelectMonitorCommand { get; }
@@ -508,6 +567,8 @@ public sealed class MainShellViewModel : ViewModelBase, IDisposable
     public AsyncRelayCommand AddSoftwareRuleCommand { get; }
     public AsyncRelayCommand RunConfigTestCommand { get; }
     public AsyncRelayCommand CheckForUpdatesCommand { get; }
+    public AsyncRelayCommand InstallUpdateCommand { get; }
+    public AsyncRelayCommand HealRoutesCommand { get; }
     public AsyncRelayCommand SetAutoUpdateCommand { get; }
     public RelayCommand ToggleAdvancedCommand { get; }
     public RelayCommand SetMonitorFilterAllCommand { get; }
@@ -582,6 +643,36 @@ public sealed class MainShellViewModel : ViewModelBase, IDisposable
                 localization.CurrentLanguage = value.Code;
                 appState = appState with { UiLanguage = value.Code };
                 bridge.SaveState(appState);
+            }
+        }
+    }
+
+    public HealModeOptionViewModel? SelectedHealMode
+    {
+        get => selectedHealMode;
+        set
+        {
+            if (SetProperty(ref selectedHealMode, value) && !suppressPropertyCallbacks && value is not null)
+            {
+                appState = appState with { MacHealMode = value.Mode };
+                bridge.SaveState(appState);
+                AppendLog($"heal mode: {value.Mode}");
+            }
+        }
+    }
+
+    public RefreshIntervalOptionViewModel? SelectedRefreshInterval
+    {
+        get => selectedRefreshInterval;
+        set
+        {
+            if (SetProperty(ref selectedRefreshInterval, value) && !suppressPropertyCallbacks && value is not null)
+            {
+                var normalized = AppState.NormalizeRouteRefreshMinutes(value.Minutes);
+                appState = appState with { RouteRefreshMinutes = normalized };
+                wakeMonitor.SetPeriodicInterval(TimeSpan.FromMinutes(normalized));
+                bridge.SaveState(appState);
+                AppendLog($"refresh interval: {normalized}m");
             }
         }
     }
@@ -676,6 +767,7 @@ public sealed class MainShellViewModel : ViewModelBase, IDisposable
         ConnectionLifecycleState.Connecting => Text.Get("status.connecting"),
         ConnectionLifecycleState.Verifying => Text.Get("status.verifying"),
         ConnectionLifecycleState.Connected => Text.Get("status.connected"),
+        ConnectionLifecycleState.Degraded => Text.Get("status.degraded"),
         ConnectionLifecycleState.BlockedByExitNode => Text.Get("status.blocked_exit_node"),
         ConnectionLifecycleState.RouteApplyFailed => Text.Get("status.route_apply_failed"),
         ConnectionLifecycleState.Disconnecting => Text.Get("status.disconnecting"),
@@ -687,6 +779,7 @@ public sealed class MainShellViewModel : ViewModelBase, IDisposable
         ConnectionLifecycleState.Connecting => Text.Get("desc.connecting"),
         ConnectionLifecycleState.Verifying => Text.Get("desc.verifying"),
         ConnectionLifecycleState.Connected => Text.Get("desc.connected"),
+        ConnectionLifecycleState.Degraded => Text.Get("desc.degraded"),
         ConnectionLifecycleState.BlockedByExitNode => Text.Get("desc.blocked_exit_node"),
         ConnectionLifecycleState.RouteApplyFailed => Text.Get("desc.route_apply_failed"),
         ConnectionLifecycleState.Disconnecting => Text.Get("desc.disconnecting"),
@@ -695,7 +788,7 @@ public sealed class MainShellViewModel : ViewModelBase, IDisposable
 
     public string PrimaryActionButtonText => LifecycleState switch
     {
-        ConnectionLifecycleState.Connected => Text.Get("action.disconnect"),
+        ConnectionLifecycleState.Connected or ConnectionLifecycleState.Degraded => Text.Get("action.disconnect"),
         ConnectionLifecycleState.Connecting or ConnectionLifecycleState.Verifying or ConnectionLifecycleState.Disconnecting => Text.Get("action.connecting"),
         ConnectionLifecycleState.BlockedByExitNode or ConnectionLifecycleState.RouteApplyFailed => Text.Get("action.retry"),
         _ => Text.Get("action.connect")
@@ -705,7 +798,7 @@ public sealed class MainShellViewModel : ViewModelBase, IDisposable
     {
         ConnectionLifecycleState.Connected => HealthyBrush,
         ConnectionLifecycleState.Connecting or ConnectionLifecycleState.Verifying or ConnectionLifecycleState.Disconnecting => PrimaryBrush,
-        ConnectionLifecycleState.BlockedByExitNode => WarningBrush,
+        ConnectionLifecycleState.BlockedByExitNode or ConnectionLifecycleState.Degraded => WarningBrush,
         ConnectionLifecycleState.RouteApplyFailed => ErrorBrush,
         _ => StandbyBrush
     };
@@ -801,7 +894,7 @@ public sealed class MainShellViewModel : ViewModelBase, IDisposable
     }
 
     public int PendingChangeCount =>
-        LifecycleState == ConnectionLifecycleState.Connected
+        LifecycleState is ConnectionLifecycleState.Connected or ConnectionLifecycleState.Degraded
             ? PendingRouteDeltaTracker.CalculateDiff(appliedSnapshot, appState).ChangedItemCount
             : 0;
 
@@ -814,10 +907,59 @@ public sealed class MainShellViewModel : ViewModelBase, IDisposable
     public string TrayTailscaleSummary => LifecycleState switch
     {
         ConnectionLifecycleState.Connected => Text.Get("tray.tailscale_ok"),
+        ConnectionLifecycleState.Degraded => lastLiveExitNodeConflict
+            ? Text.Get("tray.tailscale_conflict")
+            : Text.Get("tray.degraded"),
         ConnectionLifecycleState.BlockedByExitNode => Text.Get("tray.tailscale_conflict"),
         ConnectionLifecycleState.RouteApplyFailed => Text.Get("tray.no_routes"),
         _ => Text.Get("tray.tailscale_standby")
     };
+
+    public bool HasHealBanner =>
+        pendingDriftReport is { NeedsRepair: true }
+        || ((LifecycleState is ConnectionLifecycleState.Connected or ConnectionLifecycleState.Degraded)
+            && (lastTunnelStalled || lastHealthMissingCount > 0 || lastHealthPendingNewIpCount > 0));
+
+    public string HealBannerTitle => Text.Get("heal.banner_title");
+
+    public string HealBannerBody
+    {
+        get
+        {
+            var parts = new List<string>();
+            if (pendingDriftReport is { TunnelInterfaceMissing: true })
+            {
+                parts.Add(Text.Get("heal.banner_tunnel_missing"));
+            }
+
+            if (lastTunnelStalled)
+            {
+                parts.Add(Text.Get("heal.banner_stalled"));
+            }
+
+            var missing = Math.Max(pendingDriftReport?.MissingCount ?? 0, lastHealthMissingCount);
+            if (missing > 0)
+            {
+                parts.Add(Text.Format("heal.banner_missing", missing));
+            }
+
+            var newIps = Math.Max(pendingDriftReport?.NewIpCount ?? 0, lastHealthPendingNewIpCount);
+            if (newIps > 0)
+            {
+                parts.Add(Text.Format("heal.banner_new_ips", newIps));
+            }
+
+            return string.Join(" · ", parts);
+        }
+    }
+
+    public string HealActionButtonText => Text.HealRoutesAction;
+
+    public bool HasLiveExitNodeBanner => lastLiveExitNodeConflict;
+
+    public string LiveExitNodeBannerTitle => Text.Get("heal.exit_node_live_title");
+
+    public string LiveExitNodeBannerBody => Text.Get("heal.exit_node_live_body");
 
     public bool IsAdvancedExpanded
     {
@@ -853,6 +995,9 @@ public sealed class MainShellViewModel : ViewModelBase, IDisposable
     public bool AutoUpdateConfigurable => GetSafeUpdateState().IsAutoUpdateConfigurable;
     public bool AutoUpdateInteractive => GetSafeUpdateState().IsInteractive;
     public bool CheckUpdateEnabled => GetSafeUpdateState().CheckButtonEnabled;
+    public bool CanInstallMacUpdate => bridge.SupportsInAppInstall && GetSafeUpdateState().CanInstallUpdate;
+    public bool InstallUpdateButtonEnabled =>
+        CanInstallMacUpdate && !installUpdateBusy && !GetSafeUpdateState().InstallInProgress;
     public string UpdateBadgeText => GetSafeUpdateState().BadgeText;
     public string UpdateStatusText => GetSafeUpdateState().StatusText;
 
@@ -942,8 +1087,25 @@ public sealed class MainShellViewModel : ViewModelBase, IDisposable
                 LastRouteApplyFailed = lastRouteApplyFailed || input.LastRouteApplyFailed
             };
             var evaluated = SplitTunnelHealthEvaluator.Evaluate(merged);
+            lastDefaultRouteInterface = merged.DefaultRouteInterface;
+            lastTunnelStalled = merged.TunnelStalled;
+            lastHealthMissingCount = Math.Max(merged.MissingRouteCount, Math.Max(0, merged.ExpectedRouteCount - merged.VerifiedRouteCount));
+            lastHealthPendingNewIpCount = merged.PendingNewIpCount;
+            lastLiveExitNodeConflict = merged.ManagedInterfaceUp
+                && DefaultRouteInspector.IsVpnInterface(merged.DefaultRouteInterface)
+                && !string.Equals(
+                    merged.DefaultRouteInterface?.Trim(),
+                    merged.ManagedInterfaceName?.Trim(),
+                    StringComparison.OrdinalIgnoreCase);
+            if (!merged.ManagedInterfaceUp && string.IsNullOrWhiteSpace(appState.ActiveSplitTunnelConfigPath))
+            {
+                pendingDriftReport = null;
+            }
+
             ApplyHealthSnapshot(evaluated);
-            PingText = merged.TunnelPingMs.HasValue && evaluated.LifecycleState == ConnectionLifecycleState.Connected
+            NotifyHealStateChanged();
+            PingText = merged.TunnelPingMs.HasValue
+                       && evaluated.LifecycleState is ConnectionLifecycleState.Connected or ConnectionLifecycleState.Degraded
                 ? $"{merged.TunnelPingMs.Value:0} ms"
                 : "-- ms";
         }
@@ -996,9 +1158,72 @@ public sealed class MainShellViewModel : ViewModelBase, IDisposable
         RaisePropertyChanged(nameof(AutoUpdateConfigurable));
         RaisePropertyChanged(nameof(AutoUpdateInteractive));
         RaisePropertyChanged(nameof(CheckUpdateEnabled));
+        RaisePropertyChanged(nameof(CanInstallMacUpdate));
+        RaisePropertyChanged(nameof(InstallUpdateButtonEnabled));
         RaisePropertyChanged(nameof(UpdateBadgeText));
         RaisePropertyChanged(nameof(UpdateStatusText));
         RaisePropertyChanged(nameof(AutoUpdateEnabled));
+        InstallUpdateCommand.RaiseCanExecuteChanged();
+    }
+
+    public async Task TriggerDriftCheckAsync(HealTrigger trigger, CancellationToken cancellationToken = default)
+    {
+        if (disposed || driftCheckBusy || healInProgress || isConnecting || isVerifying || isDisconnecting)
+        {
+            return;
+        }
+
+        var sessionActive = LifecycleState is ConnectionLifecycleState.Connected or ConnectionLifecycleState.Degraded
+            || !string.IsNullOrWhiteSpace(bridge.GetActiveManagedInterface(appState))
+            || !string.IsNullOrWhiteSpace(appState.ActiveSplitTunnelConfigPath);
+        if (!sessionActive)
+        {
+            return;
+        }
+
+        driftCheckBusy = true;
+        try
+        {
+            var report = await bridge.DetectAiRouteDriftAsync(appState, cancellationToken);
+            if (!report.NeedsRepair && !lastTunnelStalled)
+            {
+                pendingDriftReport = null;
+                NotifyHealStateChanged();
+                return;
+            }
+
+            var decision = repairPlanner.Decide(
+                appState,
+                report,
+                trigger,
+                appState.MacHealMode,
+                bridge.SupportsSilentRouteRepair,
+                bridge.GetActiveManagedInterface(appState));
+
+            if (decision.Action is RouteRepairActionKind.ReconnectSplitTunnel or RouteRepairActionKind.ApplyIncrementalRouteBatch)
+            {
+                await ExecuteRepairAsync(report, cancellationToken);
+            }
+            else if (decision.Action == RouteRepairActionKind.PromptUserOnMac)
+            {
+                pendingDriftReport = report;
+                NotifyHealStateChanged();
+                AppendLog($"drift detected ({trigger}): {HealBannerBody}");
+                TrayStateChanged?.Invoke(this, EventArgs.Empty);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Ignore shutdown cancellations.
+        }
+        catch (Exception ex)
+        {
+            AppendLog($"drift check warning: {ex.Message}");
+        }
+        finally
+        {
+            driftCheckBusy = false;
+        }
     }
 
     public void AppendLog(string message)
@@ -1027,12 +1252,25 @@ public sealed class MainShellViewModel : ViewModelBase, IDisposable
             monitorTimer.Tick -= OnMonitorTimerTick;
         }
 
+        if (networkChangeHooked)
+        {
+            networkChangeHooked = false;
+            try
+            {
+                NetworkChange.NetworkAddressChanged -= OnOsNetworkAddressChanged;
+            }
+            catch
+            {
+                // Ignore cleanup failure.
+            }
+        }
+
         bridge.ExternalStateChanged -= OnBridgeExternalStateChanged;
     }
 
     private async Task ExecutePrimaryConnectOrDisconnectAsync()
     {
-        if (LifecycleState == ConnectionLifecycleState.Connected)
+        if (LifecycleState is ConnectionLifecycleState.Connected or ConnectionLifecycleState.Degraded)
         {
             await DisconnectInternalAsync();
             return;
@@ -1125,6 +1363,11 @@ public sealed class MainShellViewModel : ViewModelBase, IDisposable
             appliedSnapshot = PendingRouteDeltaTracker.CaptureSnapshot(appState);
             lastStartBlockedByExitNode = false;
             lastRouteApplyFailed = false;
+            lastTunnelStalled = false;
+            lastLiveExitNodeConflict = false;
+            lastHealthMissingCount = 0;
+            lastHealthPendingNewIpCount = 0;
+            pendingDriftReport = null;
             PingText = "-- ms";
             AppendLog(outcome.Message);
         }
@@ -1133,6 +1376,7 @@ public sealed class MainShellViewModel : ViewModelBase, IDisposable
             isDisconnecting = false;
             await RefreshHealthAsync();
             NotifyPendingChanged();
+            NotifyHealStateChanged();
         }
     }
 
@@ -1298,7 +1542,7 @@ public sealed class MainShellViewModel : ViewModelBase, IDisposable
     private void HandleRuleMutation()
     {
         bridge.SaveState(appState);
-        if (LifecycleState != ConnectionLifecycleState.Connected)
+        if (LifecycleState is not (ConnectionLifecycleState.Connected or ConnectionLifecycleState.Degraded))
         {
             appliedSnapshot = PendingRouteDeltaTracker.CaptureSnapshot(appState);
         }
@@ -1334,6 +1578,88 @@ public sealed class MainShellViewModel : ViewModelBase, IDisposable
     {
         await bridge.CheckForUpdatesAsync(appState);
         RefreshUpdateUiState();
+    }
+
+    private async Task InstallUpdateAsync()
+    {
+        if (installUpdateBusy || !CanInstallMacUpdate)
+        {
+            return;
+        }
+
+        installUpdateBusy = true;
+        RefreshUpdateUiState();
+        try
+        {
+            using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(5));
+            var outcome = await bridge.InstallUpdateAsync(appState, cts.Token);
+            appState = AiSplitStateService.EnsureInitialized(outcome.UpdatedState);
+            bridge.SaveState(appState);
+            AppendLog(outcome.Message);
+            if (!outcome.Succeeded)
+            {
+                ShowAlert(Text.Get("settings.updater_title"), outcome.Message, isError: !outcome.Cancelled);
+            }
+        }
+        finally
+        {
+            installUpdateBusy = false;
+            RefreshUpdateUiState();
+        }
+    }
+
+    private async Task HealRoutesNowAsync()
+    {
+        if (healInProgress)
+        {
+            return;
+        }
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+        var report = pendingDriftReport;
+        if (report is null || (!report.NeedsRepair && !lastTunnelStalled))
+        {
+            report = await bridge.DetectAiRouteDriftAsync(appState, cts.Token);
+            if (lastTunnelStalled && !report.TunnelInterfaceMissing)
+            {
+                report = report with { TunnelInterfaceMissing = true };
+            }
+        }
+
+        await ExecuteRepairAsync(report, cts.Token);
+    }
+
+    private async Task ExecuteRepairAsync(RouteDriftReport report, CancellationToken cancellationToken)
+    {
+        healInProgress = true;
+        HealRoutesCommand.RaiseCanExecuteChanged();
+        try
+        {
+            var outcome = await bridge.RepairAiRoutesAsync(appState, report, cancellationToken);
+            appState = AiSplitStateService.EnsureInitialized(outcome.UpdatedState);
+            bridge.SaveState(appState);
+            if (outcome.Succeeded)
+            {
+                pendingDriftReport = null;
+                lastTunnelStalled = false;
+                lastHealthMissingCount = 0;
+                lastHealthPendingNewIpCount = 0;
+                HasAlertBanner = false;
+            }
+            else if (!outcome.Cancelled)
+            {
+                ShowAlert(Text.Get("heal.banner_title"), outcome.Message, isError: true);
+            }
+
+            AppendLog(outcome.Message);
+            await RefreshHealthAsync(cancellationToken);
+            NotifyHealStateChanged();
+        }
+        finally
+        {
+            healInProgress = false;
+            HealRoutesCommand.RaiseCanExecuteChanged();
+        }
     }
 
     private void RefreshConfigOptions()
@@ -1579,8 +1905,40 @@ public sealed class MainShellViewModel : ViewModelBase, IDisposable
         HasAlertBanner = true;
     }
 
+    private void NotifyHealStateChanged()
+    {
+        RaisePropertyChanged(nameof(HasHealBanner));
+        RaisePropertyChanged(nameof(HealBannerTitle));
+        RaisePropertyChanged(nameof(HealBannerBody));
+        RaisePropertyChanged(nameof(HealActionButtonText));
+        RaisePropertyChanged(nameof(HasLiveExitNodeBanner));
+        RaisePropertyChanged(nameof(LiveExitNodeBannerTitle));
+        RaisePropertyChanged(nameof(LiveExitNodeBannerBody));
+        TrayStateChanged?.Invoke(this, EventArgs.Empty);
+    }
+
     private void OnLanguageChanged()
     {
+        suppressPropertyCallbacks = true;
+        try
+        {
+            var currentMode = appState.MacHealMode;
+            HealModes = BuildHealModeOptions();
+            RaisePropertyChanged(nameof(HealModes));
+            selectedHealMode = HealModes.FirstOrDefault(o => o.Mode == currentMode) ?? HealModes[1];
+            RaisePropertyChanged(nameof(SelectedHealMode));
+
+            var currentInterval = appState.RouteRefreshMinutes;
+            RefreshIntervals = BuildRefreshIntervalOptions();
+            RaisePropertyChanged(nameof(RefreshIntervals));
+            selectedRefreshInterval = RefreshIntervals.FirstOrDefault(o => o.Minutes == currentInterval) ?? RefreshIntervals[1];
+            RaisePropertyChanged(nameof(SelectedRefreshInterval));
+        }
+        finally
+        {
+            suppressPropertyCallbacks = false;
+        }
+
         RefreshAiServiceRows();
         RefreshSharedDomainReferences();
         ApplyHealthSnapshot(healthSnapshot);
@@ -1589,7 +1947,7 @@ public sealed class MainShellViewModel : ViewModelBase, IDisposable
         RaisePropertyChanged(nameof(PendingChangesBannerText));
         RaisePropertyChanged(nameof(TrayApplyBatchText));
         RaisePropertyChanged(nameof(TrayTailscaleSummary));
-        TrayStateChanged?.Invoke(this, EventArgs.Empty);
+        NotifyHealStateChanged();
     }
 
     private void OnBridgeExternalStateChanged(object? sender, EventArgs e)
@@ -1602,6 +1960,11 @@ public sealed class MainShellViewModel : ViewModelBase, IDisposable
         });
     }
 
+    private void OnOsNetworkAddressChanged(object? sender, EventArgs e)
+    {
+        wakeMonitor.NotifyNetworkAddressChanged();
+    }
+
     private void OnTrafficTimerTick(object? sender, EventArgs e)
     {
         SampleLightweightTraffic();
@@ -1611,7 +1974,27 @@ public sealed class MainShellViewModel : ViewModelBase, IDisposable
             healthPollTick = 0;
             _ = RefreshHealthAsync();
         }
+
+        var trigger = wakeMonitor.OnTick(lastDefaultRouteInterface);
+        if (trigger != HealTrigger.None)
+        {
+            _ = TriggerDriftCheckAsync(trigger);
+        }
     }
+
+    private ObservableCollection<HealModeOptionViewModel> BuildHealModeOptions() =>
+        new([
+            new HealModeOptionViewModel(MacHealMode.Off, Text.Get("settings.heal_mode_off")),
+            new HealModeOptionViewModel(MacHealMode.Prompt, Text.Get("settings.heal_mode_prompt")),
+            new HealModeOptionViewModel(MacHealMode.Auto, Text.Get("settings.heal_mode_auto"))
+        ]);
+
+    private ObservableCollection<RefreshIntervalOptionViewModel> BuildRefreshIntervalOptions() =>
+        new([
+            new RefreshIntervalOptionViewModel(5, Text.Get("settings.refresh_5m")),
+            new RefreshIntervalOptionViewModel(10, Text.Get("settings.refresh_10m")),
+            new RefreshIntervalOptionViewModel(30, Text.Get("settings.refresh_30m"))
+        ]);
 
     private void OnMonitorTimerTick(object? sender, EventArgs e)
     {

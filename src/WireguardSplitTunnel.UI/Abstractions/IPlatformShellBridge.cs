@@ -31,7 +31,9 @@ public sealed record PlatformUpdateUiState(
     bool IsInteractive,
     bool CheckButtonEnabled,
     string BadgeText,
-    string StatusText);
+    string StatusText,
+    bool CanInstallUpdate = false,
+    bool InstallInProgress = false);
 
 public interface IPlatformShellBridge
 {
@@ -44,6 +46,10 @@ public interface IPlatformShellBridge
     bool SupportsConfigTest { get; }
 
     bool SupportsSoftwareRules { get; }
+
+    bool SupportsSilentRouteRepair { get; }
+
+    bool SupportsInAppInstall { get; }
 
     AppState LoadInitialState();
 
@@ -122,6 +128,19 @@ public interface IPlatformShellBridge
     Task SetAutoUpdateEnabledAsync(AppState state, bool enabled);
 
     Task CheckForUpdatesAsync(AppState state);
+
+    Task<RouteDriftReport> DetectAiRouteDriftAsync(
+        AppState state,
+        CancellationToken cancellationToken);
+
+    Task<PlatformOperationOutcome> RepairAiRoutesAsync(
+        AppState state,
+        RouteDriftReport report,
+        CancellationToken cancellationToken);
+
+    Task<PlatformOperationOutcome> InstallUpdateAsync(
+        AppState state,
+        CancellationToken cancellationToken);
 
     event EventHandler? ExternalStateChanged;
 }

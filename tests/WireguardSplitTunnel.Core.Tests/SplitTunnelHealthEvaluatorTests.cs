@@ -92,4 +92,64 @@ public sealed class SplitTunnelHealthEvaluatorTests
 
         count.Should().Be(2);
     }
+
+    [Fact]
+    public void Evaluate_TunnelStalledOrLiveExitNodeOrMissingRoutes_EntersDegraded()
+    {
+        var stalled = SplitTunnelHealthEvaluator.Evaluate(new SplitTunnelHealthInput(
+            ManagedInterfaceName: "utun8",
+            ManagedInterfaceUp: true,
+            ExpectedRouteCount: 5,
+            VerifiedRouteCount: 5,
+            DefaultRouteInterface: "en0",
+            TunnelStalled: true));
+        stalled.LifecycleState.Should().Be(ConnectionLifecycleState.Degraded);
+        stalled.Items.Single(i => i.Key == "tunnel").Status.Should().Be(HealthCheckStatus.Error);
+
+        var exitNodeLive = SplitTunnelHealthEvaluator.Evaluate(new SplitTunnelHealthInput(
+            ManagedInterfaceName: "utun8",
+            ManagedInterfaceUp: true,
+            ExpectedRouteCount: 5,
+            VerifiedRouteCount: 5,
+            DefaultRouteInterface: "utun7",
+            TailscaleInterfaceDetected: true));
+        exitNodeLive.LifecycleState.Should().Be(ConnectionLifecycleState.Degraded);
+        exitNodeLive.Items.Single(i => i.Key == "tailscale").Status.Should().Be(HealthCheckStatus.Error);
+
+        var missing = SplitTunnelHealthEvaluator.Evaluate(new SplitTunnelHealthInput(
+            ManagedInterfaceName: "utun8",
+            ManagedInterfaceUp: true,
+            ExpectedRouteCount: 5,
+            VerifiedRouteCount: 3,
+            DefaultRouteInterface: "en0",
+            MissingRouteCount: 2));
+        missing.LifecycleState.Should().Be(ConnectionLifecycleState.Degraded);
+        missing.Items.Single(i => i.Key == "routes").Detail.Should().Contain("2 missing");
+    }
+
+    [Fact]
+    public void Evaluate_DnsFailureAndMagicDnsMissing_FlagsExpectedStatuses()
+    {
+        var dnsFail = SplitTunnelHealthEvaluator.Evaluate(new SplitTunnelHealthInput(
+            ManagedInterfaceName: "utun8",
+            ManagedInterfaceUp: true,
+            ExpectedRouteCount: 5,
+            VerifiedRouteCount: 5,
+            DefaultRouteInterface: "en0",
+            DnsResolutionHealthy: false));
+        dnsFail.LifecycleState.Should().Be(ConnectionLifecycleState.Degraded);
+        dnsFail.Items.Single(i => i.Key == "dns").Status.Should().Be(HealthCheckStatus.Error);
+
+        var magicMissing = SplitTunnelHealthEvaluator.Evaluate(new SplitTunnelHealthInput(
+            ManagedInterfaceName: "utun8",
+            ManagedInterfaceUp: true,
+            ExpectedRouteCount: 5,
+            VerifiedRouteCount: 5,
+            DefaultRouteInterface: "en0",
+            TailscaleInterfaceDetected: true,
+            MagicDnsExpectedButMissing: true));
+        magicMissing.LifecycleState.Should().Be(ConnectionLifecycleState.Connected);
+        magicMissing.OverallStatus.Should().Be(HealthCheckStatus.Warning);
+        magicMissing.Items.Single(i => i.Key == "dns").Status.Should().Be(HealthCheckStatus.Warning);
+    }
 }

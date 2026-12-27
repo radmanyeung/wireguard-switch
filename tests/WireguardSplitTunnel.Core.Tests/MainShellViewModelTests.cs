@@ -100,12 +100,66 @@ public sealed class MainShellViewModelTests
         vm.IsDetailedMonitorActive.Should().BeFalse();
     }
 
+    [Fact]
+    public async Task DriftCheck_MacPromptModeShowsBannerAndManualHealRepairs()
+    {
+        var bridge = new FakePlatformShellBridge
+        {
+            VerifiedRouteCount = 10,
+            ExpectedRouteCount = 10,
+            TunnelUpAfterConnect = true,
+            PendingDrift = new RouteDriftReport(
+                false,
+                ["198.51.100.2", "198.51.100.3"],
+                [new ManagedRouteEntry("chatgpt.com", "203.0.113.9", "utun6")],
+                [])
+        };
+        using var vm = new MainShellViewModel(bridge, enableBackgroundTimers: false);
+
+        await vm.PrimaryConnectCommand.ExecuteAsync();
+        await vm.TriggerDriftCheckAsync(HealTrigger.Wake);
+
+        vm.HasHealBanner.Should().BeTrue();
+        bridge.RepairCalls.Should().Be(0);
+
+        await vm.HealRoutesCommand.ExecuteAsync();
+        bridge.RepairCalls.Should().Be(1);
+        vm.HasHealBanner.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task DriftCheck_MacAutoMode_AutoRepairsOnWakeAndUpdateButtonReflectsBridge()
+    {
+        var bridge = new FakePlatformShellBridge
+        {
+            VerifiedRouteCount = 10,
+            ExpectedRouteCount = 10,
+            TunnelUpAfterConnect = true,
+            CanInstallUpdate = true,
+            PendingDrift = new RouteDriftReport(false, ["198.51.100.2"], [], [])
+        };
+        using var vm = new MainShellViewModel(bridge, enableBackgroundTimers: false);
+        vm.CanInstallMacUpdate.Should().BeTrue();
+        vm.SelectedHealMode = vm.HealModes.Single(m => m.Mode == MacHealMode.Auto);
+
+        await vm.PrimaryConnectCommand.ExecuteAsync();
+        await vm.TriggerDriftCheckAsync(HealTrigger.Wake);
+
+        bridge.RepairCalls.Should().Be(1);
+        await vm.InstallUpdateCommand.ExecuteAsync();
+        bridge.InstallUpdateCalls.Should().Be(1);
+    }
+
     private sealed class FakePlatformShellBridge : IPlatformShellBridge
     {
         public bool TunnelUpAfterConnect { get; set; }
         public int ExpectedRouteCount { get; set; }
         public int VerifiedRouteCount { get; set; }
         public int ApplyBatchCalls { get; private set; }
+        public int RepairCalls { get; private set; }
+        public int InstallUpdateCalls { get; private set; }
+        public bool CanInstallUpdate { get; set; }
+        public RouteDriftReport PendingDrift { get; set; } = RouteDriftReport.Clean;
         public AppState? LastSavedState { get; private set; }
         private bool tunnelUp;
 
@@ -114,6 +168,8 @@ public sealed class MainShellViewModelTests
         public string DefaultConfigDirectoryDisplay => "/opt/homebrew/etc/wireguard";
         public bool SupportsConfigTest => false;
         public bool SupportsSoftwareRules => false;
+        public bool SupportsSilentRouteRepair => false;
+        public bool SupportsInAppInstall => true;
 
         public event EventHandler? ExternalStateChanged
         {
@@ -209,10 +265,26 @@ public sealed class MainShellViewModelTests
             Task.FromResult(new PlatformOperationOutcome(false, false, "unsupported", state));
 
         public PlatformUpdateUiState GetUpdateUiState(AppState state) =>
-            new(true, false, false, true, true, "Up to date", "OK");
+            new(true, false, false, true, true, "Up to date", "OK", CanInstallUpdate: CanInstallUpdate);
 
         public Task SetAutoUpdateEnabledAsync(AppState state, bool enabled) => Task.CompletedTask;
 
         public Task CheckForUpdatesAsync(AppState state) => Task.CompletedTask;
+
+        public Task<RouteDriftReport> DetectAiRouteDriftAsync(AppState state, CancellationToken cancellationToken) =>
+            Task.FromResult(PendingDrift);
+
+        public Task<PlatformOperationOutcome> RepairAiRoutesAsync(AppState state, RouteDriftReport report, CancellationToken cancellationToken)
+        {
+            RepairCalls++;
+            PendingDrift = RouteDriftReport.Clean;
+            return Task.FromResult(new PlatformOperationOutcome(true, false, "repaired", state));
+        }
+
+        public Task<PlatformOperationOutcome> InstallUpdateAsync(AppState state, CancellationToken cancellationToken)
+        {
+            InstallUpdateCalls++;
+            return Task.FromResult(new PlatformOperationOutcome(true, false, "installing", state));
+        }
     }
 }

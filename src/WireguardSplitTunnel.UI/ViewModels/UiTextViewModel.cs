@@ -106,6 +106,15 @@ public sealed class UiTextViewModel : INotifyPropertyChanged
 
     public string TrayAiToggles => localization["tray.ai_toggles"];
 
+    public string InstallUpdate => localization["action.install_update"];
+    public string HealRoutesAction => isMacOs
+        ? localization["action.heal_routes_mac"]
+        : localization["action.heal_routes_win"];
+    public string SettingsHealTitle => localization["settings.heal_title"];
+    public string SettingsHealMode => localization["settings.heal_mode"];
+    public string SettingsHealModeDesc => localization["settings.heal_mode_desc_mac"];
+    public string SettingsRefreshInterval => localization["settings.refresh_interval"];
+
     public string Get(string key) => localization[key];
 
     public string Format(string key, params object[] args) => localization.Format(key, args);

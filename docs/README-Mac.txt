@@ -1,4 +1,4 @@
-WireGuard Switch for macOS (Apple Silicon) — v0.3.0
+WireGuard Switch for macOS (Apple Silicon) — v0.4.0
 ==================================================
 
 This private-use package contains:
@@ -35,6 +35,24 @@ Before Opening / First Launch
    ./check-mac-deps.sh
    xattr -dr com.apple.quarantine WireguardSplitTunnel.app
    open "Start WireGuard Split Tunnel.command"
+
+What's New in v0.4.0
+--------------------
+
+1. Network Stability & Self-Healing:
+   - Detects sleep/wake, Wi-Fi/Ethernet switches, and periodic AI IP drift.
+   - Choose Off / Prompt me (recommended) / Auto (wake/network change only,
+     throttled to once per 10 minutes) in Settings -> Stability & Self-Healing.
+   - Repairs missing /32 routes and newly rotated AI IPs in one elevation batch.
+2. Tunnel Stall, DNS & Live Exit Node Detection:
+   - Pings a verified AI /32 IP through wgst-split and checks utun RX counters.
+   - Non-privileged scutil --dns check flags stale VPN DNS or missing MagicDNS.
+   - Alerts immediately in Dashboard and Menu Bar if Tailscale Exit Node is
+     turned on mid-session.
+3. In-App macOS Self-Update:
+   - Downloads from GitHub Releases with SHA-256 digest, host allowlist,
+     Info.plist, and codesign verification, disconnects cleanly first, and
+     rolls back to .old on failure. Falls back to install-mac.sh if needed.
 
 What's New in v0.3.0
 --------------------
