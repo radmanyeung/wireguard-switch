@@ -22,6 +22,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\WireguardSplitTunnel.Core\WireguardSplitTunnel.Core.csproj" />
+    <ProjectReference Include="..\WireguardSplitTunnel.UI\WireguardSplitTunnel.UI.csproj" />
   </ItemGroup>
 
 </Project>

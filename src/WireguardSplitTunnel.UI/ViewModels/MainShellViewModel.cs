@@ -1,0 +1,1661 @@
+using System.Collections.ObjectModel;
+using Avalonia.Controls;
+using Avalonia.Media;
+using Avalonia.Threading;
+using WireguardSplitTunnel.Core.Localization;
+using WireguardSplitTunnel.Core.Models;
+using WireguardSplitTunnel.Core.Services;
+using WireguardSplitTunnel.UI.Abstractions;
+
+namespace WireguardSplitTunnel.UI.ViewModels;
+
+public sealed record ConfigOptionViewModel(string Path, string DisplayName, string ShortPath)
+{
+    public override string ToString() => DisplayName;
+}
+
+public sealed record LanguageOptionViewModel(string Code, string DisplayName)
+{
+    public override string ToString() => DisplayName;
+}
+
+public sealed class AiServiceToggleViewModel : ViewModelBase
+{
+    private readonly Action<string, bool> onToggled;
+    private readonly Action<bool> onGoogleAuthToggled;
+    private bool isEnabled;
+    private bool includeGoogleAccountAuth;
+    private bool showDomains;
+    private string displayName;
+    private string noteText;
+    private string badgeText;
+    private bool suppressCallbacks;
+
+    public AiServiceToggleViewModel(
+        AiServiceDefinition definition,
+        Action<string, bool> onToggled,
+        Action<bool> onGoogleAuthToggled)
+    {
+        Definition = definition;
+        this.onToggled = onToggled;
+        this.onGoogleAuthToggled = onGoogleAuthToggled;
+        displayName = definition.DisplayNameZh;
+        noteText = string.Empty;
+        badgeText = string.Empty;
+        HasOptionalGoogleAuth = definition.OptionalSharedDomains.Count > 0;
+        DomainChips = new ObservableCollection<string>(definition.Domains);
+        DomainCountSummary = $"{definition.Domains.Count} domains";
+    }
+
+    public AiServiceDefinition Definition { get; }
+
+    public string Id => Definition.Id;
+
+    public bool HasOptionalGoogleAuth { get; }
+
+    public ObservableCollection<string> DomainChips { get; }
+
+    public string DomainCountSummary { get; private set; }
+
+    public string DisplayName
+    {
+        get => displayName;
+        private set => SetProperty(ref displayName, value);
+    }
+
+    public string NoteText
+    {
+        get => noteText;
+        private set
+        {
+            if (SetProperty(ref noteText, value))
+            {
+                RaisePropertyChanged(nameof(HasNote));
+            }
+        }
+    }
+
+    public bool HasNote => !string.IsNullOrWhiteSpace(noteText);
+
+    public string BadgeText
+    {
+        get => badgeText;
+        private set => SetProperty(ref badgeText, value);
+    }
+
+    public bool IsEnabled
+    {
+        get => isEnabled;
+        set
+        {
+            if (SetProperty(ref isEnabled, value))
+            {
+                RaisePropertyChanged(nameof(CanToggleGoogleAuth));
+                if (!suppressCallbacks)
+                {
+                    onToggled(Id, value);
+                }
+            }
+        }
+    }
+
+    public bool IncludeGoogleAccountAuth
+    {
+        get => includeGoogleAccountAuth;
+        set
+        {
+            if (SetProperty(ref includeGoogleAccountAuth, value) && !suppressCallbacks)
+            {
+                onGoogleAuthToggled(value);
+            }
+        }
+    }
+
+    public bool CanToggleGoogleAuth => HasOptionalGoogleAuth && IsEnabled;
+
+    public bool ShowDomains
+    {
+        get => showDomains;
+        set => SetProperty(ref showDomains, value);
+    }
+
+    public void SyncFromState(bool enabled, bool includeGoogleAuth, bool showAllDomains, UiTextViewModel text)
+    {
+        suppressCallbacks = true;
+        try
+        {
+            IsEnabled = enabled;
+            IncludeGoogleAccountAuth = includeGoogleAuth;
+            ShowDomains = showAllDomains;
+            DisplayName = Definition.GetDisplayName(text.CurrentLanguage);
+            NoteText = Definition.NoteLocalizationKey is null ? string.Empty : text.Get(Definition.NoteLocalizationKey);
+            BadgeText = enabled ? text.Get("ai.status_on") : text.Get("ai.status_off");
+            var count = Definition.Domains.Count + (HasOptionalGoogleAuth && includeGoogleAuth ? 1 : 0);
+            DomainCountSummary = $"{count} domains";
+            RaisePropertyChanged(nameof(DomainCountSummary));
+            RaisePropertyChanged(nameof(CanToggleGoogleAuth));
+        }
+        finally
+        {
+            suppressCallbacks = false;
+        }
+    }
+}
+
+public sealed class CustomDomainItemViewModel : ViewModelBase
+{
+    private readonly Action<string, bool> onToggled;
+    private readonly Action<string> onRemove;
+    private bool enabled;
+    private bool suppressCallbacks;
+
+    public CustomDomainItemViewModel(
+        string domain,
+        bool enabled,
+        Action<string, bool> onToggled,
+        Action<string> onRemove)
+    {
+        Domain = domain;
+        this.enabled = enabled;
+        this.onToggled = onToggled;
+        this.onRemove = onRemove;
+        RemoveCommand = new RelayCommand(() => this.onRemove(Domain));
+    }
+
+    public string Domain { get; }
+
+    public bool Enabled
+    {
+        get => enabled;
+        set
+        {
+            if (SetProperty(ref enabled, value) && !suppressCallbacks)
+            {
+                onToggled(Domain, value);
+            }
+        }
+    }
+
+    public RelayCommand RemoveCommand { get; }
+
+    public void SyncEnabled(bool value)
+    {
+        suppressCallbacks = true;
+        try
+        {
+            Enabled = value;
+        }
+        finally
+        {
+            suppressCallbacks = false;
+        }
+    }
+}
+
+public sealed record SharedDomainRefViewModel(
+    string Domain,
+    string RefCountBadge,
+    string OwnersSummary,
+    bool IsSharedMultiple,
+    bool IsActive);
+
+public sealed record HealthItemViewModel(
+    string Key,
+    string Title,
+    string Detail,
+    HealthCheckStatus Status,
+    string Glyph,
+    IBrush DotBrush)
+{
+    public bool IsHealthy => Status == HealthCheckStatus.Healthy;
+    public bool IsStandby => Status == HealthCheckStatus.Standby;
+    public bool IsWarning => Status == HealthCheckStatus.Warning;
+    public bool IsError => Status == HealthCheckStatus.Error;
+}
+
+public sealed class SoftwareRuleItemViewModel : ViewModelBase
+{
+    private readonly Action<string, bool, bool> onUpdated;
+    private readonly Action<string> onRemove;
+    private bool enabled;
+    private bool includeSubprocesses;
+    private bool suppressCallbacks;
+
+    public SoftwareRuleItemViewModel(
+        PlatformSoftwareRuleRow row,
+        Action<string, bool, bool> onUpdated,
+        Action<string> onRemove)
+    {
+        Id = row.Id;
+        DisplayName = row.DisplayName;
+        SecondaryDetail = row.SecondaryDetail;
+        LearnedIpCount = row.LearnedIpCount;
+        LearnedSummary = $"{row.LearnedIpCount} IPs";
+        enabled = row.Enabled;
+        includeSubprocesses = row.IncludeSubprocesses;
+        this.onUpdated = onUpdated;
+        this.onRemove = onRemove;
+        RemoveCommand = new RelayCommand(() => this.onRemove(Id));
+    }
+
+    public string Id { get; }
+    public string DisplayName { get; }
+    public string SecondaryDetail { get; }
+    public int LearnedIpCount { get; }
+    public string LearnedSummary { get; }
+    public RelayCommand RemoveCommand { get; }
+
+    public bool Enabled
+    {
+        get => enabled;
+        set
+        {
+            if (SetProperty(ref enabled, value) && !suppressCallbacks)
+            {
+                onUpdated(Id, value, IncludeSubprocesses);
+            }
+        }
+    }
+
+    public bool IncludeSubprocesses
+    {
+        get => includeSubprocesses;
+        set
+        {
+            if (SetProperty(ref includeSubprocesses, value) && !suppressCallbacks)
+            {
+                onUpdated(Id, Enabled, value);
+            }
+        }
+    }
+
+    public void SyncFrom(PlatformSoftwareRuleRow row)
+    {
+        suppressCallbacks = true;
+        try
+        {
+            Enabled = row.Enabled;
+            IncludeSubprocesses = row.IncludeSubprocesses;
+        }
+        finally
+        {
+            suppressCallbacks = false;
+        }
+    }
+}
+
+public sealed record MonitorRowViewModel(
+    string ProcessName,
+    string DomainOrAddress,
+    string RouteLabel,
+    string SourceAddress,
+    int Connections,
+    NetworkPathKind RouteKind)
+{
+    public bool IsVpn => RouteKind == NetworkPathKind.Vpn;
+}
+
+public sealed class MainShellViewModel : ViewModelBase, IDisposable
+{
+    private static readonly IBrush HealthyBrush = new SolidColorBrush(Color.FromRgb(16, 185, 129));
+    private static readonly IBrush StandbyBrush = new SolidColorBrush(Color.FromRgb(148, 163, 184));
+    private static readonly IBrush PrimaryBrush = new SolidColorBrush(Color.FromRgb(59, 130, 246));
+    private static readonly IBrush WarningBrush = new SolidColorBrush(Color.FromRgb(245, 158, 11));
+    private static readonly IBrush ErrorBrush = new SolidColorBrush(Color.FromRgb(239, 68, 68));
+
+    private readonly IPlatformShellBridge bridge;
+    private readonly LocalizationService localization;
+    private readonly LightweightTrafficSampler trafficSampler;
+    private readonly bool enableBackgroundTimers;
+    private readonly DispatcherTimer? trafficTimer;
+    private readonly DispatcherTimer? monitorTimer;
+
+    private AppState appState;
+    private SplitRuleSelectionSnapshot appliedSnapshot;
+    private SplitTunnelHealthSnapshot healthSnapshot;
+    private IReadOnlyList<NetworkActivityRow> lastMonitorRows = [];
+    private int selectedTabIndex;
+    private bool isMainWindowVisible = true;
+    private bool isConnecting;
+    private bool isVerifying;
+    private bool isDisconnecting;
+    private bool lastStartBlockedByExitNode;
+    private bool lastRouteApplyFailed;
+    private bool showAllDomains;
+    private bool isAdvancedExpanded;
+    private bool isFullTunnelUnlocked;
+    private bool suppressPropertyCallbacks;
+    private string customDomainInput = string.Empty;
+    private string monitorFilter = "all";
+    private string monitorLastUpdatedText = "--:--:--";
+    private string vpnDownText = "↓ 0.0 MB/s";
+    private string vpnUpText = "↑ 0.0 MB/s";
+    private string directDownText = "↓ 0.0 MB/s";
+    private string directUpText = "↑ 0.0 MB/s";
+    private string pingText = "-- ms";
+    private string statusLogText = "ready";
+    private string alertBannerTitle = string.Empty;
+    private string alertBannerBody = string.Empty;
+    private bool hasAlertBanner;
+    private bool isAlertError;
+    private IReadOnlyList<NetworkGraphSample> sparklineSamples = [];
+    private ConfigOptionViewModel? selectedConfig;
+    private LanguageOptionViewModel? selectedLanguage;
+    private string? selectedExtraFolder;
+    private bool monitorRefreshBusy;
+    private bool healthRefreshBusy;
+    private int healthPollTick;
+    private bool disposed;
+
+    public MainShellViewModel(
+        IPlatformShellBridge bridge,
+        bool enableBackgroundTimers = true,
+        LightweightTrafficSampler? trafficSampler = null)
+    {
+        this.bridge = bridge ?? throw new ArgumentNullException(nameof(bridge));
+        this.enableBackgroundTimers = enableBackgroundTimers;
+        this.trafficSampler = trafficSampler ?? new LightweightTrafficSampler();
+
+        appState = AiSplitStateService.EnsureInitialized(bridge.LoadInitialState());
+        localization = new LocalizationService(appState.UiLanguage);
+        Text = new UiTextViewModel(localization, bridge.Platform == UiPlatformKind.MacOS);
+        appliedSnapshot = PendingRouteDeltaTracker.CaptureSnapshot(appState);
+
+        Languages =
+        [
+            new LanguageOptionViewModel(LocalizationCatalog.TraditionalChinese, "繁體中文 (Traditional Chinese)"),
+            new LanguageOptionViewModel(LocalizationCatalog.English, "English")
+        ];
+        selectedLanguage = Languages.FirstOrDefault(option =>
+            string.Equals(option.Code, localization.CurrentLanguage, StringComparison.Ordinal))
+            ?? Languages[0];
+
+        ConfigOptions = [];
+        ExtraFolders = [];
+        CustomDomains = [];
+        HealthItems = [];
+        SharedDomainReferences = [];
+        SoftwareRules = [];
+        MonitorRows = [];
+
+        AiServices = new ObservableCollection<AiServiceToggleViewModel>(
+            AiServiceCatalog.All.Select(definition =>
+                new AiServiceToggleViewModel(definition, OnAiServiceToggled, OnGoogleAccountAuthToggled)));
+
+        healthSnapshot = SplitTunnelHealthEvaluator.Evaluate(new SplitTunnelHealthInput());
+
+        SelectDashboardCommand = new RelayCommand(() => SelectedTabIndex = 0);
+        SelectRulesCommand = new RelayCommand(() => SelectedTabIndex = 1);
+        SelectMonitorCommand = new RelayCommand(() => SelectedTabIndex = 2);
+        SelectSettingsCommand = new RelayCommand(() => SelectedTabIndex = 3);
+
+        PrimaryConnectCommand = new AsyncRelayCommand(ExecutePrimaryConnectOrDisconnectAsync);
+        RefreshConfigsCommand = new RelayCommand(RefreshConfigOptions);
+        BrowseConfigCommand = new AsyncRelayCommand(BrowseConfigAsync);
+        AddExtraFolderCommand = new AsyncRelayCommand(AddExtraFolderAsync);
+        RemoveExtraFolderCommand = new RelayCommand(RemoveSelectedExtraFolder);
+        ToggleShowAllDomainsCommand = new RelayCommand(() =>
+        {
+            ShowAllDomains = !ShowAllDomains;
+            RefreshAiServiceRows();
+        });
+        AddCustomDomainCommand = new RelayCommand(AddCustomDomainFromInput);
+        ApplyPendingChangesCommand = new AsyncRelayCommand(ApplyPendingChangesAsync, () => HasPendingChanges);
+        DiscardPendingChangesCommand = new RelayCommand(DiscardPendingChanges, () => HasPendingChanges);
+        ForceRepairCommand = new AsyncRelayCommand(ForceRepairAsync);
+        CleanupTunnelCommand = new AsyncRelayCommand(DisconnectInternalAsync);
+        EnableFullTunnelCommand = new AsyncRelayCommand(EnableFullTunnelAsync, () => IsFullTunnelUnlocked);
+        AddSoftwareRuleCommand = new AsyncRelayCommand(AddSoftwareRuleAsync, () => SupportsSoftwareRules);
+        RunConfigTestCommand = new AsyncRelayCommand(RunConfigTestAsync, () => SupportsConfigTest);
+        CheckForUpdatesCommand = new AsyncRelayCommand(CheckForUpdatesAsync);
+        SetAutoUpdateCommand = new AsyncRelayCommand(async () => await bridge.SetAutoUpdateEnabledAsync(appState, AutoUpdateEnabled));
+        ToggleAdvancedCommand = new RelayCommand(() => IsAdvancedExpanded = !IsAdvancedExpanded);
+        SetMonitorFilterAllCommand = new RelayCommand(() => MonitorFilter = "all");
+        SetMonitorFilterVpnCommand = new RelayCommand(() => MonitorFilter = "vpn");
+        SetMonitorFilterOtherCommand = new RelayCommand(() => MonitorFilter = "other");
+        OpenDashboardCommand = new RelayCommand(() => LifecycleController?.ShowMainWindow());
+        QuitAndRestoreCommand = new AsyncRelayCommand(async () =>
+        {
+            if (LifecycleController is not null)
+            {
+                await LifecycleController.RequestQuitAndRestoreAsync();
+            }
+        });
+
+        localization.LanguageChanged += (_, _) => OnLanguageChanged();
+        bridge.ExternalStateChanged += OnBridgeExternalStateChanged;
+
+        RefreshConfigOptions();
+        RefreshExtraFolders();
+        RefreshAiServiceRows();
+        RefreshCustomDomainRows();
+        RefreshSharedDomainReferences();
+        RefreshSoftwareRuleRows();
+        RefreshUpdateUiState();
+        ApplyHealthSnapshot(healthSnapshot);
+
+        if (this.enableBackgroundTimers)
+        {
+            trafficTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+            trafficTimer.Tick += OnTrafficTimerTick;
+            trafficTimer.Start();
+
+            monitorTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
+            monitorTimer.Tick += OnMonitorTimerTick;
+        }
+    }
+
+    public event EventHandler? TrayStateChanged;
+
+    public Func<TopLevel?>? TopLevelProvider { get; set; }
+
+    public IApplicationLifecycleController? LifecycleController { get; set; }
+
+    public UiTextViewModel Text { get; }
+
+    public AppState CurrentState => appState;
+
+    public UiPlatformKind Platform => bridge.Platform;
+
+    public bool IsMacOs => bridge.Platform == UiPlatformKind.MacOS;
+
+    public bool IsWindows => bridge.Platform == UiPlatformKind.Windows;
+
+    public string PlatformEngineBadge => bridge.PlatformEngineBadge;
+
+    public string DefaultConfigDirectoryDisplay => bridge.DefaultConfigDirectoryDisplay;
+
+    public bool SupportsConfigTest => bridge.SupportsConfigTest;
+
+    public bool SupportsSoftwareRules => bridge.SupportsSoftwareRules;
+
+    public bool ShowMacSoftwareLimitation => !bridge.SupportsSoftwareRules;
+
+    public ObservableCollection<ConfigOptionViewModel> ConfigOptions { get; }
+
+    public ObservableCollection<string> ExtraFolders { get; }
+
+    public ObservableCollection<AiServiceToggleViewModel> AiServices { get; }
+
+    public ObservableCollection<CustomDomainItemViewModel> CustomDomains { get; }
+
+    public ObservableCollection<SharedDomainRefViewModel> SharedDomainReferences { get; }
+
+    public ObservableCollection<HealthItemViewModel> HealthItems { get; }
+
+    public ObservableCollection<SoftwareRuleItemViewModel> SoftwareRules { get; }
+
+    public ObservableCollection<MonitorRowViewModel> MonitorRows { get; }
+
+    public IReadOnlyList<LanguageOptionViewModel> Languages { get; }
+
+    public RelayCommand SelectDashboardCommand { get; }
+    public RelayCommand SelectRulesCommand { get; }
+    public RelayCommand SelectMonitorCommand { get; }
+    public RelayCommand SelectSettingsCommand { get; }
+    public AsyncRelayCommand PrimaryConnectCommand { get; }
+    public RelayCommand RefreshConfigsCommand { get; }
+    public AsyncRelayCommand BrowseConfigCommand { get; }
+    public AsyncRelayCommand AddExtraFolderCommand { get; }
+    public RelayCommand RemoveExtraFolderCommand { get; }
+    public RelayCommand ToggleShowAllDomainsCommand { get; }
+    public RelayCommand AddCustomDomainCommand { get; }
+    public AsyncRelayCommand ApplyPendingChangesCommand { get; }
+    public RelayCommand DiscardPendingChangesCommand { get; }
+    public AsyncRelayCommand ForceRepairCommand { get; }
+    public AsyncRelayCommand CleanupTunnelCommand { get; }
+    public AsyncRelayCommand EnableFullTunnelCommand { get; }
+    public AsyncRelayCommand AddSoftwareRuleCommand { get; }
+    public AsyncRelayCommand RunConfigTestCommand { get; }
+    public AsyncRelayCommand CheckForUpdatesCommand { get; }
+    public AsyncRelayCommand SetAutoUpdateCommand { get; }
+    public RelayCommand ToggleAdvancedCommand { get; }
+    public RelayCommand SetMonitorFilterAllCommand { get; }
+    public RelayCommand SetMonitorFilterVpnCommand { get; }
+    public RelayCommand SetMonitorFilterOtherCommand { get; }
+    public RelayCommand OpenDashboardCommand { get; }
+    public AsyncRelayCommand QuitAndRestoreCommand { get; }
+
+    public int SelectedTabIndex
+    {
+        get => selectedTabIndex;
+        set
+        {
+            if (SetProperty(ref selectedTabIndex, Math.Clamp(value, 0, 3)))
+            {
+                RaisePropertyChanged(nameof(IsDashboardTab));
+                RaisePropertyChanged(nameof(IsRulesTab));
+                RaisePropertyChanged(nameof(IsMonitorTab));
+                RaisePropertyChanged(nameof(IsSettingsTab));
+                SyncDetailedMonitorTimer();
+            }
+        }
+    }
+
+    public bool IsDashboardTab => SelectedTabIndex == 0;
+    public bool IsRulesTab => SelectedTabIndex == 1;
+    public bool IsMonitorTab => SelectedTabIndex == 2;
+    public bool IsSettingsTab => SelectedTabIndex == 3;
+
+    public bool IsMainWindowVisible
+    {
+        get => isMainWindowVisible;
+        private set
+        {
+            if (SetProperty(ref isMainWindowVisible, value))
+            {
+                SyncDetailedMonitorTimer();
+            }
+        }
+    }
+
+    public bool IsDetailedMonitorActive => IsMonitorTab && IsMainWindowVisible;
+
+    public ConfigOptionViewModel? SelectedConfig
+    {
+        get => selectedConfig;
+        set
+        {
+            if (SetProperty(ref selectedConfig, value) && !suppressPropertyCallbacks && value is not null)
+            {
+                appState = appState with { SelectedTunnelConfigPath = value.Path };
+                bridge.SaveState(appState);
+                AppendLog($"selected config: {value.DisplayName}");
+                TrayStateChanged?.Invoke(this, EventArgs.Empty);
+            }
+        }
+    }
+
+    public string? SelectedExtraFolder
+    {
+        get => selectedExtraFolder;
+        set => SetProperty(ref selectedExtraFolder, value);
+    }
+
+    public LanguageOptionViewModel? SelectedLanguage
+    {
+        get => selectedLanguage;
+        set
+        {
+            if (SetProperty(ref selectedLanguage, value) && !suppressPropertyCallbacks && value is not null)
+            {
+                localization.CurrentLanguage = value.Code;
+                appState = appState with { UiLanguage = value.Code };
+                bridge.SaveState(appState);
+            }
+        }
+    }
+
+    public bool CloseToTrayEnabled
+    {
+        get => appState.CloseToTrayEnabled;
+        set
+        {
+            if (appState.CloseToTrayEnabled == value)
+            {
+                return;
+            }
+
+            appState = appState with { CloseToTrayEnabled = value };
+            bridge.SaveState(appState);
+            RaisePropertyChanged();
+        }
+    }
+
+    public bool RestoreNormalRoutingOnExit
+    {
+        get => appState.RestoreNormalRoutingOnExit;
+        set
+        {
+            if (appState.RestoreNormalRoutingOnExit == value)
+            {
+                return;
+            }
+
+            appState = appState with { RestoreNormalRoutingOnExit = value };
+            bridge.SaveState(appState);
+            RaisePropertyChanged();
+        }
+    }
+
+    public bool ShowAllDomains
+    {
+        get => showAllDomains;
+        set
+        {
+            if (SetProperty(ref showAllDomains, value))
+            {
+                RaisePropertyChanged(nameof(ToggleDomainsButtonText));
+            }
+        }
+    }
+
+    public string ToggleDomainsButtonText => showAllDomains ? Text.HideDomains : Text.ShowDomains;
+
+    public string CustomDomainInput
+    {
+        get => customDomainInput;
+        set => SetProperty(ref customDomainInput, value);
+    }
+
+    public string MonitorFilter
+    {
+        get => monitorFilter;
+        set
+        {
+            if (SetProperty(ref monitorFilter, value))
+            {
+                RaisePropertyChanged(nameof(IsMonitorFilterAll));
+                RaisePropertyChanged(nameof(IsMonitorFilterVpn));
+                RaisePropertyChanged(nameof(IsMonitorFilterOther));
+                ApplyMonitorFilter();
+            }
+        }
+    }
+
+    public bool IsMonitorFilterAll => string.Equals(monitorFilter, "all", StringComparison.Ordinal);
+    public bool IsMonitorFilterVpn => string.Equals(monitorFilter, "vpn", StringComparison.Ordinal);
+    public bool IsMonitorFilterOther => string.Equals(monitorFilter, "other", StringComparison.Ordinal);
+
+    public string MonitorLastUpdatedText
+    {
+        get => monitorLastUpdatedText;
+        private set => SetProperty(ref monitorLastUpdatedText, value);
+    }
+
+    public bool HasMonitorRows => MonitorRows.Count > 0;
+    public bool HasCustomDomains => CustomDomains.Count > 0;
+    public bool HasSoftwareRules => SoftwareRules.Count > 0;
+
+    public ConnectionLifecycleState LifecycleState => healthSnapshot.LifecycleState;
+
+    public HealthCheckStatus OverallHealthStatus => healthSnapshot.OverallStatus;
+
+    public string HeroStatusTitle => LifecycleState switch
+    {
+        ConnectionLifecycleState.Connecting => Text.Get("status.connecting"),
+        ConnectionLifecycleState.Verifying => Text.Get("status.verifying"),
+        ConnectionLifecycleState.Connected => Text.Get("status.connected"),
+        ConnectionLifecycleState.BlockedByExitNode => Text.Get("status.blocked_exit_node"),
+        ConnectionLifecycleState.RouteApplyFailed => Text.Get("status.route_apply_failed"),
+        ConnectionLifecycleState.Disconnecting => Text.Get("status.disconnecting"),
+        _ => Text.Get("status.disconnected")
+    };
+
+    public string HeroStatusDescription => LifecycleState switch
+    {
+        ConnectionLifecycleState.Connecting => Text.Get("desc.connecting"),
+        ConnectionLifecycleState.Verifying => Text.Get("desc.verifying"),
+        ConnectionLifecycleState.Connected => Text.Get("desc.connected"),
+        ConnectionLifecycleState.BlockedByExitNode => Text.Get("desc.blocked_exit_node"),
+        ConnectionLifecycleState.RouteApplyFailed => Text.Get("desc.route_apply_failed"),
+        ConnectionLifecycleState.Disconnecting => Text.Get("desc.disconnecting"),
+        _ => Text.Get("desc.disconnected")
+    };
+
+    public string PrimaryActionButtonText => LifecycleState switch
+    {
+        ConnectionLifecycleState.Connected => Text.Get("action.disconnect"),
+        ConnectionLifecycleState.Connecting or ConnectionLifecycleState.Verifying or ConnectionLifecycleState.Disconnecting => Text.Get("action.connecting"),
+        ConnectionLifecycleState.BlockedByExitNode or ConnectionLifecycleState.RouteApplyFailed => Text.Get("action.retry"),
+        _ => Text.Get("action.connect")
+    };
+
+    public IBrush HeroStatusDotBrush => LifecycleState switch
+    {
+        ConnectionLifecycleState.Connected => HealthyBrush,
+        ConnectionLifecycleState.Connecting or ConnectionLifecycleState.Verifying or ConnectionLifecycleState.Disconnecting => PrimaryBrush,
+        ConnectionLifecycleState.BlockedByExitNode => WarningBrush,
+        ConnectionLifecycleState.RouteApplyFailed => ErrorBrush,
+        _ => StandbyBrush
+    };
+
+    public string OverallHealthPillText => OverallHealthStatus switch
+    {
+        HealthCheckStatus.Healthy => Text.Get("health.ok"),
+        HealthCheckStatus.Warning => Text.Get("health.warning"),
+        HealthCheckStatus.Error => Text.Get("health.error"),
+        _ => Text.Get("health.standby")
+    };
+
+    public IBrush OverallHealthDotBrush => OverallHealthStatus switch
+    {
+        HealthCheckStatus.Healthy => HealthyBrush,
+        HealthCheckStatus.Warning => WarningBrush,
+        HealthCheckStatus.Error => ErrorBrush,
+        _ => StandbyBrush
+    };
+
+    public bool HasAlertBanner
+    {
+        get => hasAlertBanner;
+        private set => SetProperty(ref hasAlertBanner, value);
+    }
+
+    public string AlertBannerTitle
+    {
+        get => alertBannerTitle;
+        private set => SetProperty(ref alertBannerTitle, value);
+    }
+
+    public string AlertBannerBody
+    {
+        get => alertBannerBody;
+        private set => SetProperty(ref alertBannerBody, value);
+    }
+
+    public bool IsAlertError
+    {
+        get => isAlertError;
+        private set => SetProperty(ref isAlertError, value);
+    }
+
+    public string VpnDownText
+    {
+        get => vpnDownText;
+        private set => SetProperty(ref vpnDownText, value);
+    }
+
+    public string VpnUpText
+    {
+        get => vpnUpText;
+        private set => SetProperty(ref vpnUpText, value);
+    }
+
+    public string DirectDownText
+    {
+        get => directDownText;
+        private set => SetProperty(ref directDownText, value);
+    }
+
+    public string DirectUpText
+    {
+        get => directUpText;
+        private set => SetProperty(ref directUpText, value);
+    }
+
+    public string PingText
+    {
+        get => pingText;
+        private set => SetProperty(ref pingText, value);
+    }
+
+    public IReadOnlyList<NetworkGraphSample> SparklineSamples
+    {
+        get => sparklineSamples;
+        private set => SetProperty(ref sparklineSamples, value);
+    }
+
+    public string AiActiveSummaryText
+    {
+        get
+        {
+            var compiled = AiSplitRuleCompiler.Compile(
+                appState.EnabledAiServiceIds,
+                appState.IncludeGoogleAccountAuth,
+                appState.CustomDomainRules);
+            var activeServices = appState.EnabledAiServiceIds.Count;
+            var activeDomains = compiled.DomainReferences.Count;
+            return Text.Format("ai.active_summary", activeServices, AiServiceCatalog.All.Count, activeDomains);
+        }
+    }
+
+    public int PendingChangeCount =>
+        LifecycleState == ConnectionLifecycleState.Connected
+            ? PendingRouteDeltaTracker.CalculateDiff(appliedSnapshot, appState).ChangedItemCount
+            : 0;
+
+    public bool HasPendingChanges => PendingChangeCount > 0;
+
+    public string PendingChangesBannerText => Text.Format("ai.pending_changes", PendingChangeCount);
+
+    public string TrayApplyBatchText => Text.Format("tray.apply_batch", PendingChangeCount);
+
+    public string TrayTailscaleSummary => LifecycleState switch
+    {
+        ConnectionLifecycleState.Connected => Text.Get("tray.tailscale_ok"),
+        ConnectionLifecycleState.BlockedByExitNode => Text.Get("tray.tailscale_conflict"),
+        ConnectionLifecycleState.RouteApplyFailed => Text.Get("tray.no_routes"),
+        _ => Text.Get("tray.tailscale_standby")
+    };
+
+    public bool IsAdvancedExpanded
+    {
+        get => isAdvancedExpanded;
+        set
+        {
+            if (SetProperty(ref isAdvancedExpanded, value))
+            {
+                RaisePropertyChanged(nameof(AdvancedChevron));
+                if (!value)
+                {
+                    IsFullTunnelUnlocked = false;
+                }
+            }
+        }
+    }
+
+    public string AdvancedChevron => isAdvancedExpanded ? "▾" : "▸";
+
+    public bool IsFullTunnelUnlocked
+    {
+        get => isFullTunnelUnlocked;
+        set
+        {
+            if (SetProperty(ref isFullTunnelUnlocked, value))
+            {
+                EnableFullTunnelCommand.RaiseCanExecuteChanged();
+            }
+        }
+    }
+
+    public bool AutoUpdateSupported => GetSafeUpdateState().IsSupported;
+    public bool AutoUpdateConfigurable => GetSafeUpdateState().IsAutoUpdateConfigurable;
+    public bool AutoUpdateInteractive => GetSafeUpdateState().IsInteractive;
+    public bool CheckUpdateEnabled => GetSafeUpdateState().CheckButtonEnabled;
+    public string UpdateBadgeText => GetSafeUpdateState().BadgeText;
+    public string UpdateStatusText => GetSafeUpdateState().StatusText;
+
+    public bool AutoUpdateEnabled
+    {
+        get => appState.AutoUpdateEnabled;
+        set
+        {
+            if (appState.AutoUpdateEnabled == value)
+            {
+                return;
+            }
+
+            appState = appState with { AutoUpdateEnabled = value };
+            bridge.SaveState(appState);
+            RaisePropertyChanged();
+            _ = bridge.SetAutoUpdateEnabledAsync(appState, value);
+        }
+    }
+
+    public string StatusLogText
+    {
+        get => statusLogText;
+        private set => SetProperty(ref statusLogText, value);
+    }
+
+    public void SetMainWindowVisible(bool visible)
+    {
+        IsMainWindowVisible = visible;
+    }
+
+    public void SetServiceEnabledFromTray(string serviceId, bool enabled)
+    {
+        OnAiServiceToggled(serviceId, enabled);
+    }
+
+    public void ReplaceState(AppState newState, bool resetAppliedSnapshot = false)
+    {
+        appState = AiSplitStateService.EnsureInitialized(newState);
+        if (resetAppliedSnapshot)
+        {
+            appliedSnapshot = PendingRouteDeltaTracker.CaptureSnapshot(appState);
+        }
+
+        RefreshAiServiceRows();
+        RefreshCustomDomainRows();
+        RefreshSharedDomainReferences();
+        RefreshSoftwareRuleRows();
+        RefreshExtraFolders();
+        RefreshConfigOptions();
+        RefreshUpdateUiState();
+        NotifyPendingChanged();
+        TrayStateChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    public void SampleLightweightTraffic()
+    {
+        var activeIface = bridge.GetActiveManagedInterface(appState);
+        var sample = trafficSampler.Capture(activeIface);
+        VpnDownText = $"↓ {FormatMbpsAsMBps(sample.VpnDownloadMbps):0.0} MB/s";
+        VpnUpText = $"↑ {FormatMbpsAsMBps(sample.VpnUploadMbps):0.0} MB/s";
+        DirectDownText = $"↓ {FormatMbpsAsMBps(sample.DirectDownloadMbps):0.0} MB/s";
+        DirectUpText = $"↑ {FormatMbpsAsMBps(sample.DirectUploadMbps):0.0} MB/s";
+        SparklineSamples = sample.HistorySamples;
+        TrayStateChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    public async Task RefreshHealthAsync(CancellationToken cancellationToken = default)
+    {
+        if (healthRefreshBusy)
+        {
+            return;
+        }
+
+        healthRefreshBusy = true;
+        try
+        {
+            var input = await bridge.ProbeHealthInputAsync(
+                appState,
+                isConnecting,
+                isVerifying,
+                isDisconnecting,
+                cancellationToken);
+            var merged = input with
+            {
+                LastStartBlockedByExitNode = lastStartBlockedByExitNode || input.LastStartBlockedByExitNode,
+                LastRouteApplyFailed = lastRouteApplyFailed || input.LastRouteApplyFailed
+            };
+            var evaluated = SplitTunnelHealthEvaluator.Evaluate(merged);
+            ApplyHealthSnapshot(evaluated);
+            PingText = merged.TunnelPingMs.HasValue && evaluated.LifecycleState == ConnectionLifecycleState.Connected
+                ? $"{merged.TunnelPingMs.Value:0} ms"
+                : "-- ms";
+        }
+        catch (OperationCanceledException)
+        {
+            // Ignore transient shutdown cancellations.
+        }
+        catch (Exception ex)
+        {
+            AppendLog($"health probe warning: {ex.Message}");
+        }
+        finally
+        {
+            healthRefreshBusy = false;
+        }
+    }
+
+    public async Task RefreshMonitorOnceAsync(CancellationToken cancellationToken = default)
+    {
+        if (monitorRefreshBusy)
+        {
+            return;
+        }
+
+        monitorRefreshBusy = true;
+        try
+        {
+            var snapshot = await bridge.CaptureDetailedMonitorAsync(appState, cancellationToken);
+            lastMonitorRows = snapshot.Activities;
+            MonitorLastUpdatedText = snapshot.CapturedAt.ToString("HH:mm:ss");
+            ApplyMonitorFilter();
+        }
+        catch (OperationCanceledException)
+        {
+            // Expected on tab switch / shutdown.
+        }
+        catch (Exception ex)
+        {
+            AppendLog($"monitor failed: {ex.Message}");
+        }
+        finally
+        {
+            monitorRefreshBusy = false;
+        }
+    }
+
+    public void RefreshUpdateUiState()
+    {
+        RaisePropertyChanged(nameof(AutoUpdateSupported));
+        RaisePropertyChanged(nameof(AutoUpdateConfigurable));
+        RaisePropertyChanged(nameof(AutoUpdateInteractive));
+        RaisePropertyChanged(nameof(CheckUpdateEnabled));
+        RaisePropertyChanged(nameof(UpdateBadgeText));
+        RaisePropertyChanged(nameof(UpdateStatusText));
+        RaisePropertyChanged(nameof(AutoUpdateEnabled));
+    }
+
+    public void AppendLog(string message)
+    {
+        var stamp = DateTime.Now.ToString("HH:mm:ss");
+        StatusLogText = $"[{stamp}] {message}";
+    }
+
+    public void Dispose()
+    {
+        if (disposed)
+        {
+            return;
+        }
+
+        disposed = true;
+        if (trafficTimer is not null)
+        {
+            trafficTimer.Stop();
+            trafficTimer.Tick -= OnTrafficTimerTick;
+        }
+
+        if (monitorTimer is not null)
+        {
+            monitorTimer.Stop();
+            monitorTimer.Tick -= OnMonitorTimerTick;
+        }
+
+        bridge.ExternalStateChanged -= OnBridgeExternalStateChanged;
+    }
+
+    private async Task ExecutePrimaryConnectOrDisconnectAsync()
+    {
+        if (LifecycleState == ConnectionLifecycleState.Connected)
+        {
+            await DisconnectInternalAsync();
+            return;
+        }
+
+        await ConnectInternalAsync();
+    }
+
+    private async Task ConnectInternalAsync()
+    {
+        var configPath = SelectedConfig?.Path ?? appState.SelectedTunnelConfigPath ?? string.Empty;
+        lastStartBlockedByExitNode = false;
+        lastRouteApplyFailed = false;
+        HasAlertBanner = false;
+        isConnecting = true;
+        await RefreshHealthAsync();
+
+        try
+        {
+            using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+            var outcome = await bridge.ConnectAiSplitTunnelAsync(appState, configPath, cts.Token);
+            appState = AiSplitStateService.EnsureInitialized(outcome.UpdatedState);
+            bridge.SaveState(appState);
+
+            isConnecting = false;
+            if (!outcome.Succeeded)
+            {
+                if (outcome.Message.Contains("Exit Node", StringComparison.OrdinalIgnoreCase)
+                    || outcome.Message.Contains("another VPN", StringComparison.OrdinalIgnoreCase))
+                {
+                    lastStartBlockedByExitNode = true;
+                    ShowAlert(Text.Get("status.blocked_exit_node"), outcome.Message, isError: false);
+                }
+                else if (!outcome.Cancelled)
+                {
+                    lastRouteApplyFailed = true;
+                    ShowAlert(Text.Get("status.route_apply_failed"), outcome.Message, isError: true);
+                }
+                else
+                {
+                    ShowAlert(Text.Get("status.route_apply_failed"), outcome.Message, isError: true);
+                    lastRouteApplyFailed = !string.IsNullOrWhiteSpace(bridge.GetActiveManagedInterface(appState));
+                }
+
+                AppendLog(outcome.Message);
+                await RefreshHealthAsync();
+                return;
+            }
+
+            isVerifying = true;
+            await RefreshHealthAsync(cts.Token);
+            isVerifying = false;
+
+            appliedSnapshot = PendingRouteDeltaTracker.CaptureSnapshot(appState);
+            await RefreshHealthAsync(cts.Token);
+
+            if (LifecycleState == ConnectionLifecycleState.RouteApplyFailed)
+            {
+                lastRouteApplyFailed = true;
+                ShowAlert(Text.Get("status.route_apply_failed"), Text.Get("desc.route_apply_failed"), isError: true);
+            }
+            else if (LifecycleState == ConnectionLifecycleState.Connected)
+            {
+                HasAlertBanner = false;
+            }
+
+            AppendLog(outcome.Message);
+            RefreshAiServiceRows();
+            RefreshSharedDomainReferences();
+            NotifyPendingChanged();
+        }
+        finally
+        {
+            isConnecting = false;
+            isVerifying = false;
+        }
+    }
+
+    private async Task DisconnectInternalAsync()
+    {
+        isDisconnecting = true;
+        HasAlertBanner = false;
+        await RefreshHealthAsync();
+        try
+        {
+            using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+            var outcome = await bridge.DisconnectAsync(appState, cts.Token);
+            appState = AiSplitStateService.EnsureInitialized(outcome.UpdatedState);
+            bridge.SaveState(appState);
+            appliedSnapshot = PendingRouteDeltaTracker.CaptureSnapshot(appState);
+            lastStartBlockedByExitNode = false;
+            lastRouteApplyFailed = false;
+            PingText = "-- ms";
+            AppendLog(outcome.Message);
+        }
+        finally
+        {
+            isDisconnecting = false;
+            await RefreshHealthAsync();
+            NotifyPendingChanged();
+        }
+    }
+
+    private async Task ApplyPendingChangesAsync()
+    {
+        if (!HasPendingChanges)
+        {
+            return;
+        }
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+        var outcome = await bridge.ApplyPendingSplitRoutesAsync(appState, cts.Token);
+        appState = AiSplitStateService.EnsureInitialized(outcome.UpdatedState);
+        bridge.SaveState(appState);
+
+        if (outcome.Succeeded)
+        {
+            appliedSnapshot = PendingRouteDeltaTracker.CaptureSnapshot(appState);
+            HasAlertBanner = false;
+        }
+        else
+        {
+            ShowAlert(Text.Get("status.route_apply_failed"), outcome.Message, isError: true);
+        }
+
+        AppendLog(outcome.Message);
+        RefreshAiServiceRows();
+        RefreshSharedDomainReferences();
+        NotifyPendingChanged();
+        await RefreshHealthAsync(cts.Token);
+    }
+
+    private void DiscardPendingChanges()
+    {
+        appState = PendingRouteDeltaTracker.DiscardPendingChanges(appState, appliedSnapshot);
+        bridge.SaveState(appState);
+        RefreshAiServiceRows();
+        RefreshCustomDomainRows();
+        RefreshSharedDomainReferences();
+        NotifyPendingChanged();
+    }
+
+    private async Task ForceRepairAsync()
+    {
+        using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+        var outcome = await bridge.ForceRepairNetworkAsync(appState, cts.Token);
+        appState = AiSplitStateService.EnsureInitialized(outcome.UpdatedState);
+        bridge.SaveState(appState);
+        lastStartBlockedByExitNode = false;
+        lastRouteApplyFailed = false;
+        HasAlertBanner = false;
+        AppendLog(outcome.Message);
+        await RefreshHealthAsync(cts.Token);
+    }
+
+    private async Task EnableFullTunnelAsync()
+    {
+        if (!IsFullTunnelUnlocked)
+        {
+            return;
+        }
+
+        var configPath = SelectedConfig?.Path ?? appState.SelectedTunnelConfigPath ?? string.Empty;
+        using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+        var outcome = await bridge.EnableFullTunnelAsync(appState, configPath, cts.Token);
+        appState = AiSplitStateService.EnsureInitialized(outcome.UpdatedState);
+        bridge.SaveState(appState);
+        AppendLog(outcome.Message);
+        await RefreshHealthAsync(cts.Token);
+    }
+
+    private async Task BrowseConfigAsync()
+    {
+        var picked = await bridge.PickConfigFileAsync(TopLevelProvider?.Invoke(), appState);
+        if (string.IsNullOrWhiteSpace(picked))
+        {
+            return;
+        }
+
+        appState = appState with { SelectedTunnelConfigPath = picked };
+        bridge.SaveState(appState);
+        RefreshConfigOptions();
+        AppendLog($"selected config: {Path.GetFileName(picked)}");
+    }
+
+    private async Task AddExtraFolderAsync()
+    {
+        var folder = await bridge.PickCustomConfigFolderAsync(TopLevelProvider?.Invoke(), appState);
+        if (string.IsNullOrWhiteSpace(folder)
+            || appState.CustomConfigDirectories.Contains(folder, StringComparer.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        appState = appState with
+        {
+            CustomConfigDirectories = [.. appState.CustomConfigDirectories, folder]
+        };
+        bridge.SaveState(appState);
+        RefreshExtraFolders();
+        RefreshConfigOptions();
+        AppendLog($"extra folder added: {folder}");
+    }
+
+    private void RemoveSelectedExtraFolder()
+    {
+        if (string.IsNullOrWhiteSpace(SelectedExtraFolder))
+        {
+            return;
+        }
+
+        var target = SelectedExtraFolder;
+        appState = appState with
+        {
+            CustomConfigDirectories = appState.CustomConfigDirectories
+                .Where(dir => !string.Equals(dir, target, StringComparison.OrdinalIgnoreCase))
+                .ToList()
+        };
+        bridge.SaveState(appState);
+        RefreshExtraFolders();
+        RefreshConfigOptions();
+    }
+
+    private void OnAiServiceToggled(string serviceId, bool enabled)
+    {
+        appState = AiSplitStateService.SetServiceEnabled(appState, serviceId, enabled);
+        HandleRuleMutation();
+    }
+
+    private void OnGoogleAccountAuthToggled(bool include)
+    {
+        appState = AiSplitStateService.SetIncludeGoogleAccountAuth(appState, include);
+        HandleRuleMutation();
+    }
+
+    private void AddCustomDomainFromInput()
+    {
+        if (!AiSplitStateService.TryAddCustomDomain(appState, CustomDomainInput, out var updated))
+        {
+            AppendLog($"invalid or duplicate domain: {CustomDomainInput}");
+            return;
+        }
+
+        appState = updated;
+        CustomDomainInput = string.Empty;
+        RefreshCustomDomainRows();
+        HandleRuleMutation();
+    }
+
+    private void OnCustomDomainToggled(string domain, bool enabled)
+    {
+        appState = AiSplitStateService.SetCustomDomainEnabled(appState, domain, enabled);
+        HandleRuleMutation();
+    }
+
+    private void OnCustomDomainRemoved(string domain)
+    {
+        appState = AiSplitStateService.RemoveCustomDomain(appState, domain);
+        RefreshCustomDomainRows();
+        HandleRuleMutation();
+    }
+
+    private void HandleRuleMutation()
+    {
+        bridge.SaveState(appState);
+        if (LifecycleState != ConnectionLifecycleState.Connected)
+        {
+            appliedSnapshot = PendingRouteDeltaTracker.CaptureSnapshot(appState);
+        }
+
+        RefreshAiServiceRows();
+        RefreshSharedDomainReferences();
+        NotifyPendingChanged();
+        TrayStateChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    private async Task AddSoftwareRuleAsync()
+    {
+        using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(1));
+        var outcome = await bridge.AddSoftwareRuleFromPickerAsync(TopLevelProvider?.Invoke(), appState, cts.Token);
+        appState = AiSplitStateService.EnsureInitialized(outcome.UpdatedState);
+        bridge.SaveState(appState);
+        RefreshSoftwareRuleRows();
+        AppendLog(outcome.Message);
+    }
+
+    private async Task RunConfigTestAsync()
+    {
+        var configPath = SelectedConfig?.Path ?? appState.SelectedTunnelConfigPath ?? string.Empty;
+        using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(5));
+        var outcome = await bridge.RunConfigTestAsync(TopLevelProvider?.Invoke(), appState, configPath, cts.Token);
+        appState = AiSplitStateService.EnsureInitialized(outcome.UpdatedState);
+        bridge.SaveState(appState);
+        RefreshConfigOptions();
+        AppendLog(outcome.Message);
+    }
+
+    private async Task CheckForUpdatesAsync()
+    {
+        await bridge.CheckForUpdatesAsync(appState);
+        RefreshUpdateUiState();
+    }
+
+    private void RefreshConfigOptions()
+    {
+        var paths = bridge.DiscoverConfigPaths(appState)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderBy(WireguardConfigCatalog.GetTunnelName, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(path => path, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        if (!string.IsNullOrWhiteSpace(appState.SelectedTunnelConfigPath)
+            && File.Exists(appState.SelectedTunnelConfigPath)
+            && !paths.Contains(appState.SelectedTunnelConfigPath, StringComparer.OrdinalIgnoreCase))
+        {
+            paths.Add(appState.SelectedTunnelConfigPath);
+        }
+
+        suppressPropertyCallbacks = true;
+        try
+        {
+            ConfigOptions.Clear();
+            foreach (var path in paths)
+            {
+                ConfigOptions.Add(new ConfigOptionViewModel(
+                    path,
+                    WireguardConfigCatalog.GetTunnelName(path),
+                    ShortenPath(path)));
+            }
+
+            SelectedConfig = ConfigOptions.FirstOrDefault(option =>
+                !string.IsNullOrWhiteSpace(appState.SelectedTunnelConfigPath)
+                && string.Equals(option.Path, appState.SelectedTunnelConfigPath, StringComparison.OrdinalIgnoreCase))
+                ?? ConfigOptions.FirstOrDefault();
+        }
+        finally
+        {
+            suppressPropertyCallbacks = false;
+        }
+    }
+
+    private void RefreshExtraFolders()
+    {
+        ExtraFolders.Clear();
+        foreach (var dir in appState.CustomConfigDirectories)
+        {
+            ExtraFolders.Add(dir);
+        }
+
+        SelectedExtraFolder = ExtraFolders.FirstOrDefault();
+    }
+
+    private void RefreshAiServiceRows()
+    {
+        var enabledSet = appState.EnabledAiServiceIds.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var row in AiServices)
+        {
+            row.SyncFromState(
+                enabledSet.Contains(row.Id),
+                appState.IncludeGoogleAccountAuth,
+                ShowAllDomains,
+                Text);
+        }
+
+        RaisePropertyChanged(nameof(AiActiveSummaryText));
+    }
+
+    private void RefreshCustomDomainRows()
+    {
+        CustomDomains.Clear();
+        foreach (var rule in appState.CustomDomainRules.OrderBy(r => r.Domain, StringComparer.OrdinalIgnoreCase))
+        {
+            CustomDomains.Add(new CustomDomainItemViewModel(
+                rule.Domain,
+                rule.Enabled,
+                OnCustomDomainToggled,
+                OnCustomDomainRemoved));
+        }
+
+        RaisePropertyChanged(nameof(HasCustomDomains));
+    }
+
+    private void RefreshSharedDomainReferences()
+    {
+        var compiled = AiSplitRuleCompiler.Compile(
+            appState.EnabledAiServiceIds,
+            appState.IncludeGoogleAccountAuth,
+            appState.CustomDomainRules);
+
+        string[] trackedShared =
+        [
+            "challenges.cloudflare.com",
+            "cdn.auth0.com",
+            AiServiceCatalog.GoogleAccountAuthDomain
+        ];
+
+        SharedDomainReferences.Clear();
+        foreach (var domain in trackedShared)
+        {
+            var info = compiled.DomainReferences.FirstOrDefault(entry =>
+                string.Equals(entry.Domain, domain, StringComparison.OrdinalIgnoreCase));
+            var owners = new List<string>();
+            if (info is not null)
+            {
+                foreach (var id in info.OwnerServiceIds)
+                {
+                    var def = AiServiceCatalog.FindById(id);
+                    owners.Add(def is null ? id : def.GetDisplayName(localization.CurrentLanguage));
+                }
+
+                if (info.IncludesCustomRule)
+                {
+                    owners.Add(localization.CurrentLanguage == LocalizationCatalog.English ? "Custom" : "自訂");
+                }
+            }
+
+            var total = info?.TotalReferenceCount ?? 0;
+            var ownerSummary = owners.Count > 0
+                ? string.Join(" · ", owners)
+                : (localization.CurrentLanguage == LocalizationCatalog.English ? "Released" : "目前已釋放");
+            SharedDomainReferences.Add(new SharedDomainRefViewModel(
+                domain,
+                $"ref: {total}",
+                ownerSummary,
+                total > 1,
+                total > 0));
+        }
+    }
+
+    private void RefreshSoftwareRuleRows()
+    {
+        SoftwareRules.Clear();
+        foreach (var row in bridge.GetSoftwareRuleRows(appState))
+        {
+            SoftwareRules.Add(new SoftwareRuleItemViewModel(
+                row,
+                async (id, enabled, sub) =>
+                {
+                    using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(1));
+                    var outcome = await bridge.ToggleSoftwareRuleAsync(appState, id, enabled, sub, cts.Token);
+                    appState = AiSplitStateService.EnsureInitialized(outcome.UpdatedState);
+                    bridge.SaveState(appState);
+                    AppendLog(outcome.Message);
+                },
+                async id =>
+                {
+                    using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(1));
+                    var outcome = await bridge.RemoveSoftwareRuleAsync(appState, id, cts.Token);
+                    appState = AiSplitStateService.EnsureInitialized(outcome.UpdatedState);
+                    bridge.SaveState(appState);
+                    RefreshSoftwareRuleRows();
+                    AppendLog(outcome.Message);
+                }));
+        }
+
+        RaisePropertyChanged(nameof(HasSoftwareRules));
+    }
+
+    private void ApplyHealthSnapshot(SplitTunnelHealthSnapshot snapshot)
+    {
+        healthSnapshot = snapshot;
+        HealthItems.Clear();
+        foreach (var item in snapshot.Items)
+        {
+            var titleKey = item.Key switch
+            {
+                "tunnel" => "health.item.tunnel",
+                "tailscale" => "health.item.tailscale",
+                "dns" => "health.item.dns",
+                "routes" => "health.item.routes",
+                _ => "health.title"
+            };
+            var (glyph, brush) = item.Status switch
+            {
+                HealthCheckStatus.Healthy => ("✓", HealthyBrush),
+                HealthCheckStatus.Warning => ("!", WarningBrush),
+                HealthCheckStatus.Error => ("✕", ErrorBrush),
+                _ => ("○", StandbyBrush)
+            };
+            HealthItems.Add(new HealthItemViewModel(item.Key, Text.Get(titleKey), item.Detail, item.Status, glyph, brush));
+        }
+
+        RaisePropertyChanged(nameof(LifecycleState));
+        RaisePropertyChanged(nameof(OverallHealthStatus));
+        RaisePropertyChanged(nameof(HeroStatusTitle));
+        RaisePropertyChanged(nameof(HeroStatusDescription));
+        RaisePropertyChanged(nameof(PrimaryActionButtonText));
+        RaisePropertyChanged(nameof(HeroStatusDotBrush));
+        RaisePropertyChanged(nameof(OverallHealthPillText));
+        RaisePropertyChanged(nameof(OverallHealthDotBrush));
+        RaisePropertyChanged(nameof(TrayTailscaleSummary));
+        NotifyPendingChanged();
+        TrayStateChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void ApplyMonitorFilter()
+    {
+        MonitorRows.Clear();
+        foreach (var row in lastMonitorRows.Take(200))
+        {
+            var include = monitorFilter switch
+            {
+                "vpn" => row.Route == NetworkPathKind.Vpn,
+                "other" => row.Route != NetworkPathKind.Vpn,
+                _ => true
+            };
+            if (!include)
+            {
+                continue;
+            }
+
+            var routeLabel = row.Route == NetworkPathKind.Vpn
+                ? "AI VPN"
+                : row.Route == NetworkPathKind.Normal
+                    ? "Direct"
+                    : "Other";
+            MonitorRows.Add(new MonitorRowViewModel(
+                row.ProcessName,
+                row.DomainOrAddress,
+                routeLabel,
+                row.SourceAddress,
+                row.Connections,
+                row.Route));
+        }
+
+        RaisePropertyChanged(nameof(HasMonitorRows));
+    }
+
+    private void NotifyPendingChanged()
+    {
+        RaisePropertyChanged(nameof(PendingChangeCount));
+        RaisePropertyChanged(nameof(HasPendingChanges));
+        RaisePropertyChanged(nameof(PendingChangesBannerText));
+        RaisePropertyChanged(nameof(TrayApplyBatchText));
+        ApplyPendingChangesCommand.RaiseCanExecuteChanged();
+        DiscardPendingChangesCommand.RaiseCanExecuteChanged();
+    }
+
+    private void ShowAlert(string title, string body, bool isError)
+    {
+        AlertBannerTitle = title;
+        AlertBannerBody = body;
+        IsAlertError = isError;
+        HasAlertBanner = true;
+    }
+
+    private void OnLanguageChanged()
+    {
+        RefreshAiServiceRows();
+        RefreshSharedDomainReferences();
+        ApplyHealthSnapshot(healthSnapshot);
+        RefreshUpdateUiState();
+        RaisePropertyChanged(nameof(ToggleDomainsButtonText));
+        RaisePropertyChanged(nameof(PendingChangesBannerText));
+        RaisePropertyChanged(nameof(TrayApplyBatchText));
+        RaisePropertyChanged(nameof(TrayTailscaleSummary));
+        TrayStateChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void OnBridgeExternalStateChanged(object? sender, EventArgs e)
+    {
+        Dispatcher.UIThread.Post(() =>
+        {
+            RefreshUpdateUiState();
+            RefreshSoftwareRuleRows();
+            TrayStateChanged?.Invoke(this, EventArgs.Empty);
+        });
+    }
+
+    private void OnTrafficTimerTick(object? sender, EventArgs e)
+    {
+        SampleLightweightTraffic();
+        healthPollTick++;
+        if (healthPollTick >= 5)
+        {
+            healthPollTick = 0;
+            _ = RefreshHealthAsync();
+        }
+    }
+
+    private void OnMonitorTimerTick(object? sender, EventArgs e)
+    {
+        if (IsDetailedMonitorActive)
+        {
+            _ = RefreshMonitorOnceAsync();
+        }
+    }
+
+    private void SyncDetailedMonitorTimer()
+    {
+        if (monitorTimer is null)
+        {
+            return;
+        }
+
+        if (IsDetailedMonitorActive)
+        {
+            if (!monitorTimer.IsEnabled)
+            {
+                monitorTimer.Start();
+            }
+
+            _ = RefreshMonitorOnceAsync();
+        }
+        else if (monitorTimer.IsEnabled)
+        {
+            monitorTimer.Stop();
+        }
+    }
+
+    private PlatformUpdateUiState GetSafeUpdateState() => bridge.GetUpdateUiState(appState);
+
+    private static double FormatMbpsAsMBps(double mbps) => Math.Max(0, mbps) / 8d;
+
+    private static string ShortenPath(string path)
+    {
+        var directory = Path.GetDirectoryName(path);
+        var fileName = Path.GetFileName(path);
+        if (string.IsNullOrWhiteSpace(directory) || string.IsNullOrWhiteSpace(fileName))
+        {
+            return path;
+        }
+
+        return $"{directory}/.../{fileName}";
+    }
+}

@@ -44,33 +44,20 @@ public sealed class ConfigCheckUiContractTests
     }
 
     [Fact]
-    public void XamlAndConstructor_WireTestConfigButtonBeforeEnablePanel()
+    public void XamlAndBridge_WireTestConfigCommandInSharedSettingsView()
     {
-        var xaml = ReadAppSource("MainWindow.xaml");
-        var configArea = ExtractBetween(
-            xaml,
-            "<Border Grid.Row=\"1\"",
-            "        <Border Grid.Row=\"2\"");
-        var testButton = ExtractBetween(
-            configArea,
-            "<Button Grid.Column=\"4\"",
-            "<StackPanel Grid.Column=\"5\"");
+        var xaml = File.ReadAllText(Path.Combine(
+            FindRepositoryRoot(),
+            "src",
+            "WireguardSplitTunnel.UI",
+            "Views",
+            "MainShellView.axaml"));
 
-        (configArea.Split(
-                "<ColumnDefinition",
-                StringSplitOptions.None).Length - 1)
-            .Should().Be(6);
-        testButton.Should().Contain("x:Name=\"TestConfigButton\"");
-        testButton.Should().Contain("Content=\"Test Config\"");
-        testButton.Should().Contain("MinWidth=\"110\"");
-        testButton.Should().Contain("Margin=\"0,0,8,0\"");
-        testButton.Should().Contain("Padding=\"10,6\"");
-        testButton.Should().Contain("VerticalAlignment=\"Top\"");
-        configArea.IndexOf("x:Name=\"TestConfigButton\"", StringComparison.Ordinal)
-            .Should().BeLessThan(configArea.IndexOf("x:Name=\"EnableTunnelButton\"", StringComparison.Ordinal));
+        xaml.Should().Contain("Command=\"{Binding RunConfigTestCommand}\"");
+        xaml.Should().Contain("IsVisible=\"{Binding SupportsConfigTest}\"");
 
         var window = ReadAppSource("MainWindow.xaml.cs");
-        window.Should().Contain("TestConfigButton.Click += OnTestConfigClicked;");
+        window.Should().Contain("RunConfigCheckCoreAsync(selectedConfigPath, cancellationToken)");
     }
 
     [Fact]
@@ -80,13 +67,12 @@ public sealed class ConfigCheckUiContractTests
         var parse = source.IndexOf("CheckedConfig.Parse(selectedFullPath)", StringComparison.Ordinal);
         var warning = source.IndexOf("internet access may be interrupted", StringComparison.Ordinal);
 
-        source.Should().Contain("TunnelConfigCombo.SelectedValue as string");
+        source.Should().Contain("RunConfigCheckCoreAsync(");
         source.Should().Contain("Path.GetFullPath(selectedPath)");
         parse.Should().BeGreaterThanOrEqualTo(0);
         warning.Should().BeGreaterThan(parse);
         source.Should().Contain("{selectedFullPath}");
-        source.Should().Contain("MessageBoxButton.YesNo");
-        source.Should().Contain("MessageBoxResult.No");
+        source.Should().Contain("AvaloniaModalDialog.ConfirmYesNoDefaultNoAsync");
     }
 
     [Fact]
@@ -102,13 +88,12 @@ public sealed class ConfigCheckUiContractTests
             "$\"Connection could not be repaired:\\n{completed.ConfigPath}\\n\\nMove this file to the Recycle Bin?\"",
             pathGuard,
             StringComparison.Ordinal);
-        var defaultNo = source.IndexOf("MessageBoxResult.No", prompt, StringComparison.Ordinal);
+        var confirmIndex = source.LastIndexOf("AvaloniaModalDialog.ConfirmYesNoDefaultNoAsync", prompt, StringComparison.Ordinal);
 
         policy.Should().BeGreaterThanOrEqualTo(0);
         pathGuard.Should().BeGreaterThan(policy);
         prompt.Should().BeGreaterThan(pathGuard);
-        defaultNo.Should().BeGreaterThan(prompt);
-        source.Should().Contain("MessageBoxImage.Warning");
+        confirmIndex.Should().BeGreaterThan(pathGuard);
     }
 
     [Fact]
@@ -213,7 +198,7 @@ public sealed class ConfigCheckUiContractTests
         var tracking = ExtractBetween(
             window,
             "private async Task TrackEnableTunnelProcessAsync",
-            "private void SaveStateAndRefreshConfigSelection");
+            "private async Task<bool> RenewDomainRoutesLockedAsync");
         var queue = entry.IndexOf("_ = TrackEnableTunnelProcessAsync(", StringComparison.Ordinal);
         var sanitize = entry.IndexOf(
             "WireguardAllowedIpsSanitizer.EnsureSanitizedConfigFile(",
@@ -241,11 +226,11 @@ public sealed class ConfigCheckUiContractTests
         var schedule = ExtractBetween(
             window,
             "private void ScheduleSoftwareReapply",
-            "private void NormalizeUnifiedGlobalModeOnLoad");
+            "private async Task ApplySoftwarePoliciesAsync");
         var apply = ExtractBetween(
             window,
             "private async Task ApplySoftwarePoliciesAsync",
-            "private async void OnApplySoftwareClicked");
+            "private RoutingCompatibility EvaluateRoutingCompatibility");
 
         window.Should().Contain(
             "private bool CanApplySoftwarePolicies() =>");

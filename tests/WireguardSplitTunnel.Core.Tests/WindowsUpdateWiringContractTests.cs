@@ -12,16 +12,10 @@ public sealed class WindowsUpdateWiringContractTests
 
         var sessionEnding = ExtractBetween(
             source,
-            "protected override void OnSessionEnding",
-            "private static bool ShouldRequireAdministratorForCurrentMode");
-        sessionEnding.IndexOf(
-                "closeIntentTracker.RecordSessionEnding();",
-                StringComparison.Ordinal)
-            .Should()
-            .BeLessThan(
-                sessionEnding.IndexOf(
-                    "base.OnSessionEnding(e);",
-                    StringComparison.Ordinal));
+            "private void OnSessionEnding()",
+            "private static EventWaitHandle?");
+        sessionEnding.Should().Contain(
+            "closeIntentTracker.RecordSessionEnding();");
 
         var relaunched = source.IndexOf(
             "if (relaunched)",
@@ -31,7 +25,7 @@ public sealed class WindowsUpdateWiringContractTests
             relaunched,
             StringComparison.Ordinal);
         var shutdown = source.IndexOf(
-            "Shutdown();",
+            "desktop.Shutdown();",
             relaunched,
             StringComparison.Ordinal);
         relaunched.Should().BeGreaterThanOrEqualTo(0);
@@ -46,8 +40,8 @@ public sealed class WindowsUpdateWiringContractTests
             "src/WireguardSplitTunnel.App/App.xaml.cs");
         var startup = ExtractBetween(
             source,
-            "protected override void OnStartup",
-            "protected override void OnSessionEnding");
+            "private void InitializeDesktopStartup(",
+            "private void OnSessionEnding()");
         startup.IndexOf(
                 "IsCurrentExecutableEligibleForAutoElevation();",
                 StringComparison.Ordinal)
@@ -82,7 +76,7 @@ public sealed class WindowsUpdateWiringContractTests
             "src/WireguardSplitTunnel.App/App.xaml.cs");
 
         source.Should().Contain(
-            "hasArguments={e.Args.Length > 0}");
+            "hasArguments={args.Length > 0}");
         source.Should().Contain(
             "selfTestArg={runPostInstallSelfTest}");
         source.Should().NotContain(
@@ -158,17 +152,17 @@ public sealed class WindowsUpdateWiringContractTests
     public void MainWindow_ExposesTheApprovedUpdateControls()
     {
         var xaml = ReadRepositoryFile(
-            "src/WireguardSplitTunnel.App/MainWindow.xaml");
+            "src/WireguardSplitTunnel.UI/Views/MainShellView.axaml");
 
         xaml.Should().Contain(
-            "x:Name=\"AutoUpdateEnabledCheckBox\"");
+            "IsChecked=\"{Binding AutoUpdateEnabled, Mode=TwoWay}\"");
         xaml.Should().Contain(
-            "Content=\"Automatically update from GitHub Releases\"");
+            "Content=\"{Binding Text.SettingsAutoUpdate}\"");
         xaml.Should().Contain(
-            "x:Name=\"CheckForUpdatesButton\"");
-        xaml.Should().Contain("Content=\"Check now\"");
+            "Command=\"{Binding CheckForUpdatesCommand}\"");
+        xaml.Should().Contain("Content=\"{Binding Text.CheckUpdate}\"");
         xaml.Should().Contain(
-            "x:Name=\"UpdateStatusTextBlock\"");
+            "Text=\"{Binding UpdateStatusText}\"");
         xaml.Should().Contain("TextWrapping=\"Wrap\"");
     }
 
@@ -182,14 +176,14 @@ public sealed class WindowsUpdateWiringContractTests
             "private void InitializeWindowsUpdate",
             "private void LoadWindowsUpdateSettingsToUi");
         initialize.Should().Contain(
-            "AutoUpdateEnabledCheckBox.IsEnabled = false;");
+            "updateControlInteractive = false;");
         initialize.Should().Contain(
-            "CheckForUpdatesButton.IsEnabled = false;");
+            "checkButtonEnabled = false;");
 
         var startup = ExtractBetween(
             update,
             "private async Task RunWindowsUpdateStartupAsync",
-            "private async void OnAutoUpdateEnabledChanged");
+            "private async Task SetAutoUpdatePreferenceAsync");
         startup.IndexOf(
                 "await updateStartupOrchestrator",
                 StringComparison.Ordinal)
@@ -209,13 +203,13 @@ public sealed class WindowsUpdateWiringContractTests
 
         var preference = ExtractBetween(
             update,
-            "private async void OnAutoUpdateEnabledChanged",
-            "private async void OnCheckForUpdatesClicked");
+            "private async Task SetAutoUpdatePreferenceAsync",
+            "private async Task CheckForUpdatesInternalAsync");
         preference.Should().Contain(
             "|| !updateStartupCompleted");
         var manual = ExtractBetween(
             update,
-            "private async void OnCheckForUpdatesClicked",
+            "private async Task CheckForUpdatesInternalAsync",
             "private void OnWindowsUpdateStatusChanged");
         manual.Should().Contain(
             "|| !updateStartupCompleted");
@@ -229,7 +223,7 @@ public sealed class WindowsUpdateWiringContractTests
         availability.Should().Contain("!isWindowClosing");
         availability.Should().Contain("!updateEventsDetached");
         availability.Should().Contain(
-            "AutoUpdateEnabledCheckBox.IsEnabled = interactive;");
+            "updateControlInteractive = interactive;");
         availability.Should().Contain(
             "interactive && !updateStatusIsBusy;");
     }
@@ -241,8 +235,8 @@ public sealed class WindowsUpdateWiringContractTests
             "src/WireguardSplitTunnel.App/MainWindow.Update.cs");
         var preference = ExtractBetween(
             window,
-            "private async void OnAutoUpdateEnabledChanged",
-            "private async void OnCheckForUpdatesClicked");
+            "private async Task SetAutoUpdatePreferenceAsync",
+            "private async Task CheckForUpdatesInternalAsync");
         preference.IndexOf(
                 "BeginAutomaticEnabledChange()",
                 StringComparison.Ordinal)
@@ -290,7 +284,7 @@ public sealed class WindowsUpdateWiringContractTests
         var startup = ExtractBetween(
             update,
             "private async Task RunWindowsUpdateStartupAsync",
-            "private async void OnAutoUpdateEnabledChanged");
+            "private async Task SetAutoUpdatePreferenceAsync");
 
         startup.Should().Contain(
             "result.Failure");
@@ -312,7 +306,7 @@ public sealed class WindowsUpdateWiringContractTests
         var loaded = ExtractBetween(
             source,
             "private async void OnLoaded",
-            "private async Task<ApplicationStartupRoutingOutcome>");
+            "private async Task<bool> ReconcileCloseDisconnectOnStartupAsync");
 
         loaded.IndexOf(
                 "await AutoRenewDomainRoutesOnStartAsync();",
@@ -338,7 +332,7 @@ public sealed class WindowsUpdateWiringContractTests
         status.Should().Contain(
             "ApplyWindowsUpdateControlAvailability();");
         status.Should().NotContain(
-            "AutoUpdateEnabledCheckBox.IsEnabled = false;");
+            "updateControlInteractive = false;");
 
         var close = ExtractBetween(
             update,
@@ -347,13 +341,11 @@ public sealed class WindowsUpdateWiringContractTests
         close.Should().Contain(
             "updateStartupCompleted = false;");
         close.Should().Contain(
+            "updateControlInteractive = false;");
+        close.Should().Contain(
+            "checkButtonEnabled = false;");
+        close.Should().Contain(
             "windowsUpdate.StatusChanged -=");
-        close.Should().Contain(
-            "AutoUpdateEnabledCheckBox.Checked -=");
-        close.Should().Contain(
-            "AutoUpdateEnabledCheckBox.Unchecked -=");
-        close.Should().Contain(
-            "CheckForUpdatesButton.Click -=");
     }
 
     [Fact]

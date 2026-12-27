@@ -5,6 +5,30 @@ Windows GUI tool to manage split tunnel for domain rules + software rules with W
 An Apple Silicon macOS release is also available for tunnel control, domain
 routes, and network monitoring.
 
+## What's new in v0.3.0 (Unified Avalonia UI)
+
+- **Shared cross-platform Dashboard**: Both macOS and Windows now share one
+  modern Avalonia 11 UI (`WireguardSplitTunnel.UI`) with Light/Dark theme
+  support and live Traditional Chinese / English switching.
+- **Single-prompt AI Split Tunnel & truthful health verification**: On macOS,
+  `wgst-split` startup and AI `/32` routes are batched into a single admin
+  prompt, and the Dashboard reports `Connected` only after routes are verified.
+- **Independent AI service toggles with batch apply**: Toggle ChatGPT/OpenAI,
+  Claude/Anthropic, Google Gemini (with optional `accounts.google.com`),
+  Grok/xAI (excludes `x.com`), and Perplexity independently, with
+  shared-domain reference counting and custom domains.
+- **Menu Bar / System Tray quick control**: Closing the window can hide it to
+  the Menu Bar / System Tray while keeping the tunnel connected; choosing
+  **Quit & Restore** cleanly restores routes and removes app-owned tunnels.
+- **Two-tier monitoring & safer Advanced settings**: Lightweight traffic
+  counters drive the Dashboard sparkline, detailed socket monitoring runs only
+  on the Monitor tab, and Full Tunnel (Raw Config) lives inside
+  **Settings -> Advanced & Troubleshooting**.
+- **Full Windows compatibility**: Retains `WireguardSplitTunnel.App.exe`,
+  `state.json` Schema v1 backward rollback compatibility, transactional
+  auto-updates, NordVPN **Test Config**, close-time disconnect verification,
+  and subprocess TCP destination learning.
+
 ## One-click install (new PC)
 1. Double-click `install.cmd` from a Release, a GitHub source ZIP, or by itself.
 2. Approve UAC when prompted.

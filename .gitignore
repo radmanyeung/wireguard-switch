@@ -18,3 +18,4 @@ install.status.txt
 
 wgcon/
 wgcon/*.conf
+.DS_Store

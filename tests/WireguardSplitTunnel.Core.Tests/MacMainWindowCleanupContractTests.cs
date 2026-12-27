@@ -4,11 +4,13 @@ namespace WireguardSplitTunnel.Core.Tests;
 
 public sealed class MacMainWindowCleanupContractTests
 {
+    private const string BridgePath =
+        "src/WireguardSplitTunnel.MacApp/Services/MacPlatformShellBridge.cs";
+
     [Fact]
     public void CleanupWiring_UsesPersistedDnsDebtAndPerComponentReducer()
     {
-        var source = ReadRepositoryFile(
-            "src/WireguardSplitTunnel.MacApp/Views/MainWindow.axaml.cs");
+        var source = ReadRepositoryFile(BridgePath);
 
         source.Should().Contain("MacDnsRepairService.CaptureSnapshotAsync");
         source.Should().Contain("RawTunnelDnsCleanupDebt");
@@ -19,12 +21,11 @@ public sealed class MacMainWindowCleanupContractTests
     [Fact]
     public void RawTunnelStart_UsesDurablePrivilegedJournalInsteadOfPrePromptSnapshot()
     {
-        var source = ReadRepositoryFile(
-            "src/WireguardSplitTunnel.MacApp/Views/MainWindow.axaml.cs");
+        var source = ReadRepositoryFile(BridgePath);
 
         source.Should().Contain("MacDnsJournalService.CreateJournalPath");
         source.Should().Contain("MacDnsRepairService.CreatePendingCleanupDebt");
-        source.Should().Contain("InstallAndStartAsync(rawConfigPath, dnsJournalPath, ct)");
+        source.Should().Contain("InstallAndStartAsync(selectedConfigPath, dnsJournalPath, cancellationToken)");
         source.Should().Contain("MacDnsJournalService.RecoverDebt");
         source.Should().NotContain("MacDnsRepairService.RefineCleanupDebtAfterStart");
     }
@@ -32,8 +33,7 @@ public sealed class MacMainWindowCleanupContractTests
     [Fact]
     public void SplitTunnelStart_PersistsExactGeneratedCleanupTarget()
     {
-        var source = ReadRepositoryFile(
-            "src/WireguardSplitTunnel.MacApp/Views/MainWindow.axaml.cs");
+        var source = ReadRepositoryFile(BridgePath);
 
         source.Should().Contain("ActiveSplitTunnelConfigPath = splitConfigPath");
     }
@@ -41,18 +41,15 @@ public sealed class MacMainWindowCleanupContractTests
     [Fact]
     public void ManualDisable_IncludesManagedRoutesWithTunnelWorkAndRouteDebtPreventsEarlyReturn()
     {
-        var source = ReadRepositoryFile(
-            "src/WireguardSplitTunnel.MacApp/Views/MainWindow.axaml.cs");
+        var source = ReadRepositoryFile(BridgePath);
         var disableMethod = source[
-            source.IndexOf("private async void OnDisableTunnelClick", StringComparison.Ordinal)
-            ..source.IndexOf("private void OnRefreshStatusClick", StringComparison.Ordinal)];
+            source.IndexOf("public async Task<PlatformOperationOutcome> DisconnectAsync", StringComparison.Ordinal)
+            ..source.IndexOf("public async Task<PlatformOperationOutcome> ApplyPendingSplitRoutesAsync", StringComparison.Ordinal)];
 
         disableMethod.Should().Contain(
-            "var managedRoutes = appState.ManagedRouteSnapshot.ToList();");
+            "var managedRoutes = state.ManagedRouteSnapshot.ToList();");
         disableMethod.Should().Contain(
-            "if (targets.Count == 0\n"
-            + "            && managedRoutes.Count == 0\n"
-            + "            && appState.RawTunnelDnsCleanupDebt is null)");
+            "if (targets.Count == 0 && managedRoutes.Count == 0 && state.RawTunnelDnsCleanupDebt is null)");
 
         var request = disableMethod[
             disableMethod.IndexOf("var request = new MacCleanupRequest", StringComparison.Ordinal)

@@ -27,6 +27,8 @@ Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "tools", "tools", "{1633E654
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "WireguardSplitTunnel.ReleaseTool", "tools\WireguardSplitTunnel.ReleaseTool\WireguardSplitTunnel.ReleaseTool.csproj", "{BC3FA8CC-C047-4418-BD1C-BF346F972AB0}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "WireguardSplitTunnel.UI", "src\WireguardSplitTunnel.UI\WireguardSplitTunnel.UI.csproj", "{A4E9A13F-8F27-4C6D-9B1C-6D4E9187B201}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -72,6 +74,10 @@ Global
 		{BC3FA8CC-C047-4418-BD1C-BF346F972AB0}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{BC3FA8CC-C047-4418-BD1C-BF346F972AB0}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{BC3FA8CC-C047-4418-BD1C-BF346F972AB0}.Release|Any CPU.Build.0 = Release|Any CPU
+		{A4E9A13F-8F27-4C6D-9B1C-6D4E9187B201}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{A4E9A13F-8F27-4C6D-9B1C-6D4E9187B201}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{A4E9A13F-8F27-4C6D-9B1C-6D4E9187B201}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{A4E9A13F-8F27-4C6D-9B1C-6D4E9187B201}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(NestedProjects) = preSolution
 		{D97F3C5C-EE9E-4EA6-8F74-AAB4DCEB01A5} = {0714C2A7-5D0E-43C8-920D-0A0BA8D6FAE4}
@@ -83,5 +89,6 @@ Global
 		{810BE20C-3A3F-4231-89DF-CCE4015D8864} = {292FBD37-3A0C-4292-BC04-357BA54E3382}
 		{78AB40E4-44B7-4AD1-ABA2-C447AD5F7F37} = {0714C2A7-5D0E-43C8-920D-0A0BA8D6FAE4}
 		{BC3FA8CC-C047-4418-BD1C-BF346F972AB0} = {1633E654-2F53-445D-95C5-1C5C2AE8C4B3}
+		{A4E9A13F-8F27-4C6D-9B1C-6D4E9187B201} = {0714C2A7-5D0E-43C8-920D-0A0BA8D6FAE4}
 	EndGlobalSection
 EndGlobal

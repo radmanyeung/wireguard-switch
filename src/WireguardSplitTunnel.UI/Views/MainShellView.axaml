@@ -1,0 +1,828 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:WireguardSplitTunnel.UI.ViewModels"
+             xmlns:controls="using:WireguardSplitTunnel.UI.Controls"
+             x:Class="WireguardSplitTunnel.UI.Views.MainShellView"
+             x:DataType="vm:MainShellViewModel"
+             Background="{DynamicResource AppWindowBackgroundBrush}">
+  <Grid ColumnDefinitions="212,*">
+    <!-- Left Navigation Sidebar -->
+    <Border Grid.Column="0"
+            Background="{DynamicResource SidebarBackgroundBrush}"
+            BorderBrush="{DynamicResource CardBorderBrush}"
+            BorderThickness="0,0,1,0"
+            Padding="14,16">
+      <DockPanel>
+        <!-- Brand -->
+        <StackPanel DockPanel.Dock="Top" Spacing="14">
+          <StackPanel Orientation="Horizontal" Spacing="10" Margin="4,0,4,4">
+            <Border Width="34" Height="34" CornerRadius="9"
+                    Background="{DynamicResource PrimaryTintBrush}"
+                    BorderBrush="{DynamicResource PrimaryAccentBrush}"
+                    BorderThickness="1">
+              <TextBlock Text="W"
+                         FontSize="16"
+                         FontWeight="Bold"
+                         Foreground="{DynamicResource PrimaryAccentBrush}"
+                         HorizontalAlignment="Center"
+                         VerticalAlignment="Center" />
+            </Border>
+            <StackPanel VerticalAlignment="Center">
+              <TextBlock Text="WireGuard Switch" FontSize="14" FontWeight="SemiBold" />
+              <TextBlock Text="v0.3.0" FontSize="11" Foreground="{DynamicResource MutedForegroundBrush}" />
+            </StackPanel>
+          </StackPanel>
+
+          <Separator Background="{DynamicResource CardBorderBrush}" Height="1" Margin="0,0,0,4" />
+
+          <!-- Nav Buttons -->
+          <StackPanel Spacing="4">
+            <Button Classes="nav-btn"
+                    Classes.active="{Binding IsDashboardTab}"
+                    Content="{Binding Text.NavDashboard}"
+                    Command="{Binding SelectDashboardCommand}" />
+            <Button Classes="nav-btn"
+                    Classes.active="{Binding IsRulesTab}"
+                    Content="{Binding Text.NavRules}"
+                    Command="{Binding SelectRulesCommand}" />
+            <Button Classes="nav-btn"
+                    Classes.active="{Binding IsMonitorTab}"
+                    Content="{Binding Text.NavMonitor}"
+                    Command="{Binding SelectMonitorCommand}" />
+            <Button Classes="nav-btn"
+                    Classes.active="{Binding IsSettingsTab}"
+                    Content="{Binding Text.NavSettings}"
+                    Command="{Binding SelectSettingsCommand}" />
+          </StackPanel>
+        </StackPanel>
+
+        <!-- Sidebar Footer -->
+        <StackPanel DockPanel.Dock="Bottom" Spacing="8">
+          <Border Classes="card-soft">
+            <StackPanel Spacing="3">
+              <TextBlock Text="ENGINE"
+                         FontSize="10"
+                         FontWeight="SemiBold"
+                         Foreground="{DynamicResource MutedForegroundBrush}" />
+              <TextBlock Text="{Binding PlatformEngineBadge}"
+                         FontSize="12"
+                         FontWeight="SemiBold"
+                         TextWrapping="Wrap" />
+              <TextBlock Text="{Binding TrayTailscaleSummary}"
+                         FontSize="11"
+                         Foreground="{DynamicResource MutedForegroundBrush}"
+                         TextWrapping="Wrap" />
+            </StackPanel>
+          </Border>
+          <Button Content="{Binding Text.QuitRestore}"
+                  Command="{Binding QuitAndRestoreCommand}"
+                  HorizontalAlignment="Stretch"
+                  HorizontalContentAlignment="Center"
+                  Padding="8,7"
+                  CornerRadius="8"
+                  Foreground="{DynamicResource ErrorTextBrush}" />
+        </StackPanel>
+      </DockPanel>
+    </Border>
+
+    <!-- Main Content Area -->
+    <Grid Grid.Column="1" RowDefinitions="*,Auto">
+      <ScrollViewer Grid.Row="0" Padding="20">
+        <StackPanel Spacing="16" MaxWidth="980">
+          <!-- TAB 0: DASHBOARD -->
+          <StackPanel Spacing="16" IsVisible="{Binding IsDashboardTab}">
+            <!-- Top Row: Hero + Live Traffic -->
+            <Grid ColumnDefinitions="1.35*,0.95*">
+              <!-- Hero Connection Card -->
+              <Border Grid.Column="0" Classes="card" Margin="0,0,8,0">
+                <StackPanel Spacing="14">
+                  <Grid ColumnDefinitions="*,Auto">
+                    <StackPanel Spacing="6">
+                      <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                        <Ellipse Width="10" Height="10" Fill="{Binding HeroStatusDotBrush}" VerticalAlignment="Center" />
+                        <TextBlock Text="{Binding HeroStatusTitle}" FontSize="19" FontWeight="SemiBold" VerticalAlignment="Center" />
+                        <Border Classes="pill"
+                                Background="{DynamicResource PrimaryTintBrush}"
+                                BorderBrush="{DynamicResource PrimaryAccentBrush}">
+                          <TextBlock Text="AI Split Tunnel"
+                                     FontSize="11"
+                                     FontWeight="SemiBold"
+                                     Foreground="{DynamicResource PrimaryAccentBrush}" />
+                        </Border>
+                      </StackPanel>
+                      <TextBlock Text="{Binding HeroStatusDescription}"
+                                 FontSize="12"
+                                 Foreground="{DynamicResource MutedForegroundBrush}"
+                                 TextWrapping="Wrap" />
+                    </StackPanel>
+
+                    <Border Grid.Column="1"
+                            Classes="pill"
+                            Background="{DynamicResource CardSoftBackgroundBrush}"
+                            BorderBrush="{DynamicResource CardBorderBrush}"
+                            VerticalAlignment="Top">
+                      <TextBlock Text="{Binding Text.SinglePromptBadge}"
+                                 FontSize="11"
+                                 Foreground="{DynamicResource MutedForegroundBrush}" />
+                    </Border>
+                  </Grid>
+
+                  <!-- Alert Banner when blocked or route apply failed -->
+                  <Border IsVisible="{Binding HasAlertBanner}"
+                          CornerRadius="8"
+                          Padding="12,10"
+                          BorderThickness="1"
+                          Background="{DynamicResource WarningTintBrush}"
+                          BorderBrush="{DynamicResource WarningTextBrush}">
+                    <StackPanel Spacing="6">
+                      <TextBlock Text="{Binding AlertBannerTitle}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource WarningTextBrush}" />
+                      <TextBlock Text="{Binding AlertBannerBody}" FontSize="12" TextWrapping="Wrap" />
+                      <Button Content="{Binding Text.CleanupTunnel}"
+                              Command="{Binding CleanupTunnelCommand}"
+                              IsVisible="{Binding IsAlertError}"
+                              HorizontalAlignment="Left"
+                              Padding="10,4" />
+                    </StackPanel>
+                  </Border>
+
+                  <Separator Background="{DynamicResource CardBorderBrush}" Height="1" />
+
+                  <Grid ColumnDefinitions="*,Auto">
+                    <StackPanel Spacing="6" Margin="0,0,12,0">
+                      <TextBlock Text="{Binding Text.DashboardProfileLabel}"
+                                 FontSize="11"
+                                 FontWeight="Medium"
+                                 Foreground="{DynamicResource MutedForegroundBrush}" />
+                      <Grid ColumnDefinitions="*,Auto,Auto">
+                        <ComboBox Grid.Column="0"
+                                  ItemsSource="{Binding ConfigOptions}"
+                                  SelectedItem="{Binding SelectedConfig, Mode=TwoWay}"
+                                  HorizontalAlignment="Stretch"
+                                  Margin="0,0,6,0">
+                          <ComboBox.ItemTemplate>
+                            <DataTemplate x:DataType="vm:ConfigOptionViewModel">
+                              <StackPanel>
+                                <TextBlock Text="{Binding DisplayName}" FontWeight="SemiBold" />
+                                <TextBlock Text="{Binding ShortPath}" FontSize="11" Foreground="{DynamicResource MutedForegroundBrush}" TextTrimming="CharacterEllipsis" />
+                              </StackPanel>
+                            </DataTemplate>
+                          </ComboBox.ItemTemplate>
+                        </ComboBox>
+                        <Button Grid.Column="1" Content="{Binding Text.Refresh}" Command="{Binding RefreshConfigsCommand}" Padding="10,6" Margin="0,0,6,0" />
+                        <Button Grid.Column="2" Content="{Binding Text.Browse}" Command="{Binding BrowseConfigCommand}" Padding="10,6" />
+                      </Grid>
+                    </StackPanel>
+
+                    <Button Grid.Column="1"
+                            Content="{Binding PrimaryActionButtonText}"
+                            Command="{Binding PrimaryConnectCommand}"
+                            VerticalAlignment="Bottom"
+                            MinWidth="156"
+                            Padding="18,10"
+                            CornerRadius="10"
+                            FontSize="13"
+                            FontWeight="SemiBold"
+                            HorizontalContentAlignment="Center"
+                            Background="{DynamicResource PrimaryAccentBrush}"
+                            Foreground="White" />
+                  </Grid>
+                </StackPanel>
+              </Border>
+
+              <!-- Live Traffic Sparkline Card -->
+              <Border Grid.Column="1" Classes="card" Margin="8,0,0,0">
+                <StackPanel Spacing="12">
+                  <Grid ColumnDefinitions="*,Auto">
+                    <TextBlock Text="{Binding Text.TrafficTitle}" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" />
+                    <Border Grid.Column="1"
+                            Classes="pill"
+                            Background="{DynamicResource CardSoftBackgroundBrush}"
+                            BorderBrush="{DynamicResource CardBorderBrush}">
+                      <TextBlock Text="{Binding PingText}" FontFamily="ui-monospace, Menlo, Consolas, monospace" FontSize="12" FontWeight="SemiBold" />
+                    </Border>
+                  </Grid>
+
+                  <Grid ColumnDefinitions="*,*">
+                    <Border Grid.Column="0" Classes="card-soft" Margin="0,0,5,0">
+                      <StackPanel Spacing="2">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                          <Ellipse Width="8" Height="8" Fill="#10B981" VerticalAlignment="Center" />
+                          <TextBlock Text="{Binding Text.VpnRate}" FontSize="11" Foreground="{DynamicResource MutedForegroundBrush}" />
+                        </StackPanel>
+                        <TextBlock Text="{Binding VpnDownText}" FontFamily="ui-monospace, Menlo, Consolas, monospace" FontSize="14" FontWeight="SemiBold" />
+                        <TextBlock Text="{Binding VpnUpText}" FontFamily="ui-monospace, Menlo, Consolas, monospace" FontSize="11" Foreground="{DynamicResource MutedForegroundBrush}" />
+                      </StackPanel>
+                    </Border>
+
+                    <Border Grid.Column="1" Classes="card-soft" Margin="5,0,0,0">
+                      <StackPanel Spacing="2">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                          <Ellipse Width="8" Height="8" Fill="#3B82F6" VerticalAlignment="Center" />
+                          <TextBlock Text="{Binding Text.DirectRate}" FontSize="11" Foreground="{DynamicResource MutedForegroundBrush}" />
+                        </StackPanel>
+                        <TextBlock Text="{Binding DirectDownText}" FontFamily="ui-monospace, Menlo, Consolas, monospace" FontSize="14" FontWeight="SemiBold" />
+                        <TextBlock Text="{Binding DirectUpText}" FontFamily="ui-monospace, Menlo, Consolas, monospace" FontSize="11" Foreground="{DynamicResource MutedForegroundBrush}" />
+                      </StackPanel>
+                    </Border>
+                  </Grid>
+
+                  <Border Classes="card-soft" Padding="6" Height="92">
+                    <controls:TrafficSparklineControl Samples="{Binding SparklineSamples}" />
+                  </Border>
+
+                  <TextBlock Text="{Binding Text.SparkNote}" FontSize="11" Foreground="{DynamicResource MutedForegroundBrush}" />
+                </StackPanel>
+              </Border>
+            </Grid>
+
+            <!-- AI Split Tunnel Services Card -->
+            <Border Classes="card">
+              <StackPanel Spacing="12">
+                <Grid ColumnDefinitions="*,Auto">
+                  <StackPanel Spacing="2">
+                    <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                      <TextBlock Text="{Binding Text.AiTitle}" FontSize="14" FontWeight="SemiBold" />
+                      <Border Classes="pill"
+                              Background="{DynamicResource CardSoftBackgroundBrush}"
+                              BorderBrush="{DynamicResource CardBorderBrush}">
+                        <TextBlock Text="{Binding AiActiveSummaryText}" FontSize="11" Foreground="{DynamicResource MutedForegroundBrush}" />
+                      </Border>
+                    </StackPanel>
+                    <TextBlock Text="{Binding Text.AiSubtitle}" FontSize="12" Foreground="{DynamicResource MutedForegroundBrush}" TextWrapping="Wrap" />
+                  </StackPanel>
+
+                  <Button Grid.Column="1"
+                          Content="{Binding ToggleDomainsButtonText}"
+                          Command="{Binding ToggleShowAllDomainsCommand}"
+                          Padding="10,6"
+                          VerticalAlignment="Center" />
+                </Grid>
+
+                <!-- Pending Batch Apply Bar -->
+                <Border IsVisible="{Binding HasPendingChanges}"
+                        CornerRadius="10"
+                        Padding="12,10"
+                        BorderThickness="1"
+                        Background="{DynamicResource WarningTintBrush}"
+                        BorderBrush="{DynamicResource WarningTextBrush}">
+                  <Grid ColumnDefinitions="*,Auto,Auto">
+                    <TextBlock Grid.Column="0"
+                               Text="{Binding PendingChangesBannerText}"
+                               FontSize="12"
+                               FontWeight="Medium"
+                               Foreground="{DynamicResource WarningTextBrush}"
+                               VerticalAlignment="Center"
+                               TextWrapping="Wrap"
+                               Margin="0,0,8,0" />
+                    <Button Grid.Column="1"
+                            Content="{Binding Text.Discard}"
+                            Command="{Binding DiscardPendingChangesCommand}"
+                            Padding="12,6"
+                            Margin="0,0,8,0" />
+                    <Button Grid.Column="2"
+                            Content="{Binding Text.ApplyChanges}"
+                            Command="{Binding ApplyPendingChangesCommand}"
+                            Background="{DynamicResource PrimaryAccentBrush}"
+                            Foreground="White"
+                            FontWeight="SemiBold"
+                            Padding="14,6" />
+                  </Grid>
+                </Border>
+
+                <!-- Service Toggles List -->
+                <Border BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1" CornerRadius="10" ClipToBounds="True">
+                  <ItemsControl ItemsSource="{Binding AiServices}">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="vm:AiServiceToggleViewModel">
+                        <Border Padding="14,10"
+                                BorderBrush="{DynamicResource CardBorderBrush}"
+                                BorderThickness="0,0,0,1"
+                                Background="{DynamicResource CardBackgroundBrush}">
+                          <StackPanel Spacing="6">
+                            <Grid ColumnDefinitions="*,Auto">
+                              <StackPanel Spacing="2" VerticalAlignment="Center" Margin="0,0,12,0">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                  <TextBlock Text="{Binding DisplayName}" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                  <Border Classes="pill"
+                                          Background="{DynamicResource CardSoftBackgroundBrush}"
+                                          BorderBrush="{DynamicResource CardBorderBrush}">
+                                    <TextBlock Text="{Binding BadgeText}" FontSize="11" FontWeight="Medium" />
+                                  </Border>
+                                  <TextBlock Text="{Binding DomainCountSummary}"
+                                             FontSize="11"
+                                             FontFamily="ui-monospace, Menlo, Consolas, monospace"
+                                             Foreground="{DynamicResource MutedForegroundBrush}"
+                                             VerticalAlignment="Center" />
+                                </StackPanel>
+                                <TextBlock Text="{Binding NoteText}"
+                                           IsVisible="{Binding HasNote}"
+                                           FontSize="11"
+                                           Foreground="{DynamicResource MutedForegroundBrush}" />
+                              </StackPanel>
+
+                              <ToggleSwitch Grid.Column="1"
+                                            IsChecked="{Binding IsEnabled, Mode=TwoWay}"
+                                            OnContent=""
+                                            OffContent=""
+                                            VerticalAlignment="Center" />
+                            </Grid>
+
+                            <StackPanel IsVisible="{Binding ShowDomains}" Spacing="6" Margin="0,2,0,0">
+                              <ItemsControl ItemsSource="{Binding DomainChips}">
+                                <ItemsControl.ItemsPanel>
+                                  <ItemsPanelTemplate>
+                                    <WrapPanel />
+                                  </ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate>
+                                  <DataTemplate x:DataType="x:String">
+                                    <Border Margin="0,0,6,6"
+                                            Padding="7,2"
+                                            CornerRadius="6"
+                                            Background="{DynamicResource CardSoftBackgroundBrush}"
+                                            BorderBrush="{DynamicResource CardBorderBrush}"
+                                            BorderThickness="1">
+                                      <TextBlock Text="{Binding}" FontSize="11" FontFamily="ui-monospace, Menlo, Consolas, monospace" />
+                                    </Border>
+                                  </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                              </ItemsControl>
+
+                              <CheckBox IsVisible="{Binding HasOptionalGoogleAuth}"
+                                        IsEnabled="{Binding CanToggleGoogleAuth}"
+                                        IsChecked="{Binding IncludeGoogleAccountAuth, Mode=TwoWay}"
+                                        Content="accounts.google.com" />
+                            </StackPanel>
+                          </StackPanel>
+                        </Border>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </Border>
+
+                <!-- Quick Custom Domain Adder -->
+                <Grid ColumnDefinitions="*,Auto">
+                  <TextBox Grid.Column="0"
+                           Text="{Binding CustomDomainInput, Mode=TwoWay}"
+                           Watermark="{Binding Text.AiCustomPlaceholder}"
+                           Margin="0,0,8,0" />
+                  <Button Grid.Column="1"
+                          Content="{Binding Text.Add}"
+                          Command="{Binding AddCustomDomainCommand}"
+                          Padding="14,7" />
+                </Grid>
+
+                <ItemsControl ItemsSource="{Binding CustomDomains}" IsVisible="{Binding HasCustomDomains}">
+                  <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                      <WrapPanel />
+                    </ItemsPanelTemplate>
+                  </ItemsControl.ItemsPanel>
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:CustomDomainItemViewModel">
+                      <Border Margin="0,0,6,6"
+                              Padding="8,3"
+                              CornerRadius="999"
+                              Background="{DynamicResource PrimaryTintBrush}"
+                              BorderBrush="{DynamicResource PrimaryAccentBrush}"
+                              BorderThickness="1">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                          <TextBlock Text="{Binding Domain}" FontSize="11" FontFamily="ui-monospace, Menlo, Consolas, monospace" VerticalAlignment="Center" />
+                          <Button Content="✕" Command="{Binding RemoveCommand}" Padding="2,0" Background="Transparent" BorderThickness="0" FontSize="11" />
+                        </StackPanel>
+                      </Border>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </StackPanel>
+            </Border>
+
+            <!-- Network Health & Coexistence Card -->
+            <Border Classes="card">
+              <StackPanel Spacing="12">
+                <Grid ColumnDefinitions="*,Auto">
+                  <TextBlock Text="{Binding Text.HealthTitle}" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" />
+                  <Border Grid.Column="1"
+                          Classes="pill"
+                          Background="{DynamicResource CardSoftBackgroundBrush}"
+                          BorderBrush="{DynamicResource CardBorderBrush}">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                      <Ellipse Width="8" Height="8" Fill="{Binding OverallHealthDotBrush}" VerticalAlignment="Center" />
+                      <TextBlock Text="{Binding OverallHealthPillText}" FontSize="11" FontWeight="SemiBold" />
+                    </StackPanel>
+                  </Border>
+                </Grid>
+
+                <ItemsControl ItemsSource="{Binding HealthItems}">
+                  <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                      <UniformGrid Columns="2" />
+                    </ItemsPanelTemplate>
+                  </ItemsControl.ItemsPanel>
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:HealthItemViewModel">
+                      <Border Classes="card-soft" Margin="0,0,8,8">
+                        <Grid ColumnDefinitions="26,*">
+                          <Border Grid.Column="0"
+                                  Width="24"
+                                  Height="24"
+                                  CornerRadius="12"
+                                  Background="{Binding DotBrush}"
+                                  VerticalAlignment="Center">
+                            <TextBlock Text="{Binding Glyph}"
+                                       FontSize="12"
+                                       FontWeight="Bold"
+                                       Foreground="White"
+                                       HorizontalAlignment="Center"
+                                       VerticalAlignment="Center" />
+                          </Border>
+                          <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center" Margin="10,0,0,0">
+                            <TextBlock Text="{Binding Title}" FontSize="12" FontWeight="SemiBold" />
+                            <TextBlock Text="{Binding Detail}" FontSize="11" Foreground="{DynamicResource MutedForegroundBrush}" TextWrapping="Wrap" />
+                          </StackPanel>
+                        </Grid>
+                      </Border>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </StackPanel>
+            </Border>
+          </StackPanel>
+
+          <!-- TAB 1: RULES -->
+          <StackPanel Spacing="16" IsVisible="{Binding IsRulesTab}">
+            <Border Classes="card">
+              <StackPanel Spacing="10">
+                <TextBlock Text="{Binding Text.RefCountTitle}" FontSize="14" FontWeight="SemiBold" />
+                <TextBlock Text="{Binding Text.RefCountSub}" FontSize="12" Foreground="{DynamicResource MutedForegroundBrush}" TextWrapping="Wrap" />
+                <ItemsControl ItemsSource="{Binding SharedDomainReferences}">
+                  <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                      <UniformGrid Columns="3" />
+                    </ItemsPanelTemplate>
+                  </ItemsControl.ItemsPanel>
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:SharedDomainRefViewModel">
+                      <Border Classes="card-soft" Margin="0,0,8,8">
+                        <StackPanel Spacing="4">
+                          <Grid ColumnDefinitions="*,Auto">
+                            <TextBlock Text="{Binding Domain}" FontSize="11" FontWeight="SemiBold" FontFamily="ui-monospace, Menlo, Consolas, monospace" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="0,0,6,0" />
+                            <Border Grid.Column="1" Classes="pill" Background="{DynamicResource PrimaryTintBrush}" BorderBrush="{DynamicResource PrimaryAccentBrush}">
+                              <TextBlock Text="{Binding RefCountBadge}" FontSize="10" FontWeight="SemiBold" FontFamily="ui-monospace, Menlo, Consolas, monospace" Foreground="{DynamicResource PrimaryAccentBrush}" />
+                            </Border>
+                          </Grid>
+                          <TextBlock Text="{Binding OwnersSummary}" FontSize="11" Foreground="{DynamicResource MutedForegroundBrush}" TextWrapping="Wrap" />
+                        </StackPanel>
+                      </Border>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </StackPanel>
+            </Border>
+
+            <!-- Custom Domains Manager -->
+            <Border Classes="card">
+              <StackPanel Spacing="10">
+                <TextBlock Text="{Binding Text.CustomTitle}" FontSize="14" FontWeight="SemiBold" />
+                <Grid ColumnDefinitions="*,Auto">
+                  <TextBox Grid.Column="0"
+                           Text="{Binding CustomDomainInput, Mode=TwoWay}"
+                           Watermark="{Binding Text.AiCustomPlaceholder}"
+                           Margin="0,0,8,0" />
+                  <Button Grid.Column="1"
+                          Content="{Binding Text.Add}"
+                          Command="{Binding AddCustomDomainCommand}"
+                          Padding="14,7" />
+                </Grid>
+
+                <TextBlock Text="{Binding Text.CustomEmpty}"
+                           IsVisible="{Binding !HasCustomDomains}"
+                           FontSize="12"
+                           Foreground="{DynamicResource MutedForegroundBrush}"
+                           Margin="4,6" />
+
+                <Border IsVisible="{Binding HasCustomDomains}"
+                        BorderBrush="{DynamicResource CardBorderBrush}"
+                        BorderThickness="1"
+                        CornerRadius="8"
+                        ClipToBounds="True">
+                  <ItemsControl ItemsSource="{Binding CustomDomains}">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="vm:CustomDomainItemViewModel">
+                        <Grid ColumnDefinitions="Auto,*,Auto"
+                              Margin="12,8">
+                          <ToggleSwitch Grid.Column="0" IsChecked="{Binding Enabled, Mode=TwoWay}" OnContent="" OffContent="" Margin="0,0,10,0" />
+                          <TextBlock Grid.Column="1" Text="{Binding Domain}" FontFamily="ui-monospace, Menlo, Consolas, monospace" VerticalAlignment="Center" Margin="0,0,10,0" />
+                          <Button Grid.Column="2"
+                                  Content="✕"
+                                  Command="{Binding RemoveCommand}"
+                                  Padding="8,4" />
+                        </Grid>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </Border>
+              </StackPanel>
+            </Border>
+
+            <!-- Platform-aware Software Rules Card -->
+            <Border Classes="card">
+              <StackPanel Spacing="10">
+                <!-- macOS Limitation -->
+                <StackPanel Spacing="6" IsVisible="{Binding ShowMacSoftwareLimitation}">
+                  <StackPanel Orientation="Horizontal" Spacing="8">
+                    <TextBlock Text="{Binding Text.SoftwareTitle}" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" />
+                    <Border Classes="pill" Background="{DynamicResource WarningTintBrush}" BorderBrush="{DynamicResource WarningTextBrush}">
+                      <TextBlock Text="{Binding Text.SoftwareMacBadge}" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource WarningTextBrush}" />
+                    </Border>
+                  </StackPanel>
+                  <TextBlock Text="{Binding Text.SoftwareMacDesc}" FontSize="12" Foreground="{DynamicResource MutedForegroundBrush}" TextWrapping="Wrap" />
+                </StackPanel>
+
+                <!-- Windows Software Rules -->
+                <StackPanel Spacing="10" IsVisible="{Binding SupportsSoftwareRules}">
+                  <Grid ColumnDefinitions="*,Auto">
+                    <StackPanel Spacing="3">
+                      <StackPanel Orientation="Horizontal" Spacing="8">
+                        <TextBlock Text="{Binding Text.SoftwareTitle}" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" />
+                        <Border Classes="pill" Background="{DynamicResource SuccessTintBrush}" BorderBrush="{DynamicResource SuccessTextBrush}">
+                          <TextBlock Text="{Binding Text.SoftwareWinBadge}" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource SuccessTextBrush}" />
+                        </Border>
+                      </StackPanel>
+                      <TextBlock Text="{Binding Text.SoftwareWinDesc}" FontSize="12" Foreground="{DynamicResource MutedForegroundBrush}" TextWrapping="Wrap" />
+                    </StackPanel>
+                    <Button Grid.Column="1" Content="{Binding Text.Add}" Command="{Binding AddSoftwareRuleCommand}" Padding="12,6" VerticalAlignment="Center" />
+                  </Grid>
+
+                  <ItemsControl ItemsSource="{Binding SoftwareRules}" IsVisible="{Binding HasSoftwareRules}">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="vm:SoftwareRuleItemViewModel">
+                        <Border Classes="card-soft" Margin="0,0,0,6">
+                          <Grid ColumnDefinitions="Auto,*,Auto,Auto,Auto">
+                            <ToggleSwitch Grid.Column="0" IsChecked="{Binding Enabled, Mode=TwoWay}" OnContent="" OffContent="" Margin="0,0,10,0" />
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,10,0">
+                              <TextBlock Text="{Binding DisplayName}" FontWeight="SemiBold" FontSize="12" />
+                              <TextBlock Text="{Binding SecondaryDetail}" FontSize="11" Foreground="{DynamicResource MutedForegroundBrush}" TextTrimming="CharacterEllipsis" />
+                            </StackPanel>
+                            <CheckBox Grid.Column="2" IsChecked="{Binding IncludeSubprocesses, Mode=TwoWay}" Content="Subproc" VerticalAlignment="Center" Margin="0,0,10,0" />
+                            <TextBlock Grid.Column="3" Text="{Binding LearnedSummary}" FontFamily="ui-monospace, Menlo, Consolas, monospace" FontSize="11" VerticalAlignment="Center" Margin="0,0,10,0" />
+                            <Button Grid.Column="4" Content="✕" Command="{Binding RemoveCommand}" Padding="8,4" />
+                          </Grid>
+                        </Border>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </StackPanel>
+              </StackPanel>
+            </Border>
+          </StackPanel>
+
+          <!-- TAB 2: MONITOR -->
+          <StackPanel Spacing="16" IsVisible="{Binding IsMonitorTab}">
+            <Border CornerRadius="10"
+                    Padding="12,10"
+                    BorderThickness="1"
+                    Background="{DynamicResource PrimaryTintBrush}"
+                    BorderBrush="{DynamicResource PrimaryAccentBrush}">
+              <Grid ColumnDefinitions="*,Auto">
+                <TextBlock Grid.Column="0" Text="{Binding Text.MonitorBanner}" FontSize="12" FontWeight="Medium" Foreground="{DynamicResource PrimaryAccentBrush}" TextWrapping="Wrap" Margin="0,0,10,0" />
+                <TextBlock Grid.Column="1" Text="{Binding MonitorLastUpdatedText}" FontFamily="ui-monospace, Menlo, Consolas, monospace" FontSize="11" VerticalAlignment="Center" />
+              </Grid>
+            </Border>
+
+            <Border Classes="card">
+              <StackPanel Spacing="12">
+                <Grid ColumnDefinitions="*,Auto">
+                  <TextBlock Text="{Binding Text.MonitorTitle}" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" />
+                  <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
+                    <Button Content="{Binding Text.FilterAll}" Command="{Binding SetMonitorFilterAllCommand}" Padding="10,5" />
+                    <Button Content="{Binding Text.FilterVpn}" Command="{Binding SetMonitorFilterVpnCommand}" Padding="10,5" />
+                    <Button Content="{Binding Text.FilterOther}" Command="{Binding SetMonitorFilterOtherCommand}" Padding="10,5" />
+                  </StackPanel>
+                </Grid>
+
+                <Grid ColumnDefinitions="150,*,90,140,60" Margin="10,0,10,0">
+                  <TextBlock Grid.Column="0" Text="{Binding Text.ColProcess}" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource MutedForegroundBrush}" />
+                  <TextBlock Grid.Column="1" Text="{Binding Text.ColDomain}" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource MutedForegroundBrush}" />
+                  <TextBlock Grid.Column="2" Text="{Binding Text.ColRoute}" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource MutedForegroundBrush}" />
+                  <TextBlock Grid.Column="3" Text="{Binding Text.ColSource}" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource MutedForegroundBrush}" />
+                  <TextBlock Grid.Column="4" Text="{Binding Text.ColConns}" FontSize="11" FontWeight="SemiBold" HorizontalAlignment="Right" Foreground="{DynamicResource MutedForegroundBrush}" />
+                </Grid>
+
+                <TextBlock Text="{Binding Text.MonitorEmpty}"
+                           IsVisible="{Binding !HasMonitorRows}"
+                           FontSize="12"
+                           Foreground="{DynamicResource MutedForegroundBrush}"
+                           Margin="10,12" />
+
+                <Border IsVisible="{Binding HasMonitorRows}"
+                        BorderBrush="{DynamicResource CardBorderBrush}"
+                        BorderThickness="1"
+                        CornerRadius="8"
+                        ClipToBounds="True">
+                  <ItemsControl ItemsSource="{Binding MonitorRows}">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="vm:MonitorRowViewModel">
+                        <Border Padding="10,8" BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="0,0,0,1">
+                          <Grid ColumnDefinitions="150,*,90,140,60">
+                            <TextBlock Grid.Column="0" Text="{Binding ProcessName}" FontSize="12" FontWeight="Medium" TextTrimming="CharacterEllipsis" />
+                            <TextBlock Grid.Column="1" Text="{Binding DomainOrAddress}" FontSize="12" FontFamily="ui-monospace, Menlo, Consolas, monospace" TextTrimming="CharacterEllipsis" />
+                            <TextBlock Grid.Column="2" Text="{Binding RouteLabel}" FontSize="12" FontWeight="SemiBold" />
+                            <TextBlock Grid.Column="3" Text="{Binding SourceAddress}" FontSize="11" FontFamily="ui-monospace, Menlo, Consolas, monospace" Foreground="{DynamicResource MutedForegroundBrush}" TextTrimming="CharacterEllipsis" />
+                            <TextBlock Grid.Column="4" Text="{Binding Connections}" FontSize="12" FontFamily="ui-monospace, Menlo, Consolas, monospace" HorizontalAlignment="Right" />
+                          </Grid>
+                        </Border>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </Border>
+              </StackPanel>
+            </Border>
+          </StackPanel>
+
+          <!-- TAB 3: SETTINGS -->
+          <StackPanel Spacing="16" IsVisible="{Binding IsSettingsTab}">
+            <Border Classes="card">
+              <StackPanel Spacing="14">
+                <TextBlock Text="{Binding Text.SettingsGeneral}" FontSize="14" FontWeight="SemiBold" />
+
+                <Grid ColumnDefinitions="*,*">
+                  <StackPanel Grid.Column="0" Spacing="6" Margin="0,0,7,0">
+                    <TextBlock Text="{Binding Text.SettingsLanguage}" FontSize="12" Foreground="{DynamicResource MutedForegroundBrush}" />
+                    <ComboBox ItemsSource="{Binding Languages}"
+                              SelectedItem="{Binding SelectedLanguage, Mode=TwoWay}"
+                              HorizontalAlignment="Stretch" />
+                  </StackPanel>
+                  <Border Grid.Column="1" Classes="card-soft" Margin="7,0,0,0">
+                    <StackPanel Spacing="2">
+                      <TextBlock Text="{Binding Text.SettingsTheme}" FontSize="12" Foreground="{DynamicResource MutedForegroundBrush}" />
+                      <TextBlock Text="{Binding Text.SettingsThemeDesc}" FontSize="12" FontWeight="Medium" />
+                    </StackPanel>
+                  </Border>
+                </Grid>
+
+                <Border Classes="card-soft">
+                  <Grid ColumnDefinitions="*,Auto">
+                    <StackPanel Grid.Column="0" Spacing="2" Margin="0,0,12,0">
+                      <TextBlock Text="{Binding Text.SettingsCloseTray}" FontSize="12" FontWeight="SemiBold" />
+                      <TextBlock Text="{Binding Text.SettingsCloseTrayDesc}" FontSize="11" Foreground="{DynamicResource MutedForegroundBrush}" TextWrapping="Wrap" />
+                    </StackPanel>
+                    <ToggleSwitch Grid.Column="1" IsChecked="{Binding CloseToTrayEnabled, Mode=TwoWay}" OnContent="" OffContent="" VerticalAlignment="Center" />
+                  </Grid>
+                </Border>
+
+                <Border Classes="card-soft">
+                  <Grid ColumnDefinitions="*,Auto">
+                    <StackPanel Grid.Column="0" Spacing="2" Margin="0,0,12,0">
+                      <TextBlock Text="{Binding Text.SettingsRestoreExit}" FontSize="12" FontWeight="SemiBold" />
+                      <TextBlock Text="{Binding Text.SettingsRestoreExitDesc}" FontSize="11" Foreground="{DynamicResource MutedForegroundBrush}" TextWrapping="Wrap" />
+                    </StackPanel>
+                    <ToggleSwitch Grid.Column="1" IsChecked="{Binding RestoreNormalRoutingOnExit, Mode=TwoWay}" OnContent="" OffContent="" VerticalAlignment="Center" />
+                  </Grid>
+                </Border>
+              </StackPanel>
+            </Border>
+
+            <!-- Config Dir & Updates -->
+            <Border Classes="card">
+              <StackPanel Spacing="12">
+                <TextBlock Text="{Binding Text.SettingsEnvTitle}" FontSize="14" FontWeight="SemiBold" />
+
+                <Border Classes="card-soft">
+                  <Grid ColumnDefinitions="*,Auto">
+                    <StackPanel Spacing="2" Margin="0,0,10,0">
+                      <TextBlock Text="{Binding Text.SettingsConfigDir}" FontSize="11" Foreground="{DynamicResource MutedForegroundBrush}" />
+                      <TextBlock Text="{Binding DefaultConfigDirectoryDisplay}" FontFamily="ui-monospace, Menlo, Consolas, monospace" FontSize="12" FontWeight="Medium" TextWrapping="Wrap" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                      <Button Content="{Binding Text.TestConfig}"
+                              Command="{Binding RunConfigTestCommand}"
+                              IsVisible="{Binding SupportsConfigTest}"
+                              Padding="10,6" />
+                      <Button Content="{Binding Text.Refresh}" Command="{Binding RefreshConfigsCommand}" Padding="10,6" />
+                    </StackPanel>
+                  </Grid>
+                </Border>
+
+                <Border Classes="card-soft">
+                  <StackPanel Spacing="6">
+                    <TextBlock Text="{Binding Text.SettingsExtraFolders}" FontSize="11" Foreground="{DynamicResource MutedForegroundBrush}" />
+                    <Grid ColumnDefinitions="*,Auto,Auto">
+                      <ComboBox Grid.Column="0" ItemsSource="{Binding ExtraFolders}" SelectedItem="{Binding SelectedExtraFolder, Mode=TwoWay}" HorizontalAlignment="Stretch" Margin="0,0,6,0" />
+                      <Button Grid.Column="1" Content="{Binding Text.Add}" Command="{Binding AddExtraFolderCommand}" Padding="10,6" Margin="0,0,6,0" />
+                      <Button Grid.Column="2" Content="{Binding Text.Remove}" Command="{Binding RemoveExtraFolderCommand}" Padding="10,6" />
+                    </Grid>
+                  </StackPanel>
+                </Border>
+
+                <Border Classes="card-soft">
+                  <StackPanel Spacing="8">
+                    <Grid ColumnDefinitions="*,Auto">
+                      <StackPanel Spacing="2" Margin="0,0,10,0">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                          <TextBlock Text="{Binding Text.SettingsUpdaterTitle}" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" />
+                          <Border Classes="pill" Background="{DynamicResource PrimaryTintBrush}" BorderBrush="{DynamicResource PrimaryAccentBrush}">
+                            <TextBlock Text="{Binding UpdateBadgeText}" FontSize="11" FontWeight="Medium" Foreground="{DynamicResource PrimaryAccentBrush}" />
+                          </Border>
+                        </StackPanel>
+                        <TextBlock Text="{Binding UpdateStatusText}" FontSize="11" Foreground="{DynamicResource MutedForegroundBrush}" TextWrapping="Wrap" />
+                      </StackPanel>
+                      <Button Grid.Column="1"
+                              Content="{Binding Text.CheckUpdate}"
+                              Command="{Binding CheckForUpdatesCommand}"
+                              IsEnabled="{Binding CheckUpdateEnabled}"
+                              Padding="12,6"
+                              VerticalAlignment="Center" />
+                    </Grid>
+                    <CheckBox IsVisible="{Binding AutoUpdateConfigurable}"
+                              IsEnabled="{Binding AutoUpdateInteractive}"
+                              IsChecked="{Binding AutoUpdateEnabled, Mode=TwoWay}"
+                              Content="{Binding Text.SettingsAutoUpdate}" />
+                  </StackPanel>
+                </Border>
+              </StackPanel>
+            </Border>
+
+            <!-- Collapsible Advanced & Troubleshooting -->
+            <Border Classes="card" Padding="0" ClipToBounds="True">
+              <StackPanel>
+                <Button Command="{Binding ToggleAdvancedCommand}"
+                        Background="Transparent"
+                        BorderThickness="0"
+                        HorizontalAlignment="Stretch"
+                        HorizontalContentAlignment="Stretch"
+                        Padding="16,14">
+                  <Grid ColumnDefinitions="*,Auto">
+                    <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                      <TextBlock Text="{Binding Text.AdvancedTitle}" FontSize="14" FontWeight="SemiBold" />
+                      <Border Classes="pill" Background="{DynamicResource WarningTintBrush}" BorderBrush="{DynamicResource WarningTextBrush}">
+                        <TextBlock Text="{Binding Text.AdvancedBadge}" FontSize="11" Foreground="{DynamicResource WarningTextBrush}" />
+                      </Border>
+                    </StackPanel>
+                    <TextBlock Grid.Column="1" Text="{Binding AdvancedChevron}" FontSize="14" Foreground="{DynamicResource MutedForegroundBrush}" VerticalAlignment="Center" />
+                  </Grid>
+                </Button>
+
+                <StackPanel IsVisible="{Binding IsAdvancedExpanded}" Spacing="12" Margin="16,0,16,16">
+                  <Separator Background="{DynamicResource CardBorderBrush}" Height="1" />
+
+                  <Border Classes="card-soft">
+                    <Grid ColumnDefinitions="*,Auto">
+                      <StackPanel Spacing="2" Margin="0,0,12,0">
+                        <TextBlock Text="{Binding Text.RepairTitle}" FontSize="12" FontWeight="SemiBold" />
+                        <TextBlock Text="{Binding Text.RepairDesc}" FontSize="11" Foreground="{DynamicResource MutedForegroundBrush}" TextWrapping="Wrap" />
+                      </StackPanel>
+                      <Button Grid.Column="1" Content="{Binding Text.RepairNow}" Command="{Binding ForceRepairCommand}" Padding="12,6" VerticalAlignment="Center" />
+                    </Grid>
+                  </Border>
+
+                  <Border CornerRadius="10"
+                          Padding="14"
+                          BorderThickness="1"
+                          Background="{DynamicResource ErrorTintBrush}"
+                          BorderBrush="{DynamicResource ErrorTextBrush}">
+                    <StackPanel Spacing="8">
+                      <StackPanel Orientation="Horizontal" Spacing="8">
+                        <TextBlock Text="{Binding Text.FullTunnelTitle}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource ErrorTextBrush}" />
+                        <Border Classes="pill" BorderBrush="{DynamicResource ErrorTextBrush}">
+                          <TextBlock Text="{Binding Text.FullTunnelWarn}" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource ErrorTextBrush}" />
+                        </Border>
+                      </StackPanel>
+                      <TextBlock Text="{Binding Text.FullTunnelDesc}" FontSize="11" TextWrapping="Wrap" />
+                      <Grid ColumnDefinitions="*,Auto">
+                        <CheckBox Grid.Column="0"
+                                  IsChecked="{Binding IsFullTunnelUnlocked, Mode=TwoWay}"
+                                  Content="{Binding Text.UnlockFullTunnel}"
+                                  Margin="0,0,10,0" />
+                        <Button Grid.Column="1"
+                                Content="{Binding Text.EnableFullTunnel}"
+                                Command="{Binding EnableFullTunnelCommand}"
+                                Background="{DynamicResource ErrorTextBrush}"
+                                Foreground="White"
+                                FontWeight="SemiBold"
+                                Padding="12,6" />
+                      </Grid>
+                    </StackPanel>
+                  </Border>
+                </StackPanel>
+              </StackPanel>
+            </Border>
+          </StackPanel>
+        </StackPanel>
+      </ScrollViewer>
+
+      <!-- Compact Bottom Status Bar -->
+      <Border Grid.Row="1"
+              Background="{DynamicResource SidebarBackgroundBrush}"
+              BorderBrush="{DynamicResource CardBorderBrush}"
+              BorderThickness="0,1,0,0"
+              Padding="14,7">
+        <TextBlock Text="{Binding StatusLogText}"
+                   FontFamily="ui-monospace, Menlo, Consolas, monospace"
+                   FontSize="11"
+                   Foreground="{DynamicResource MutedForegroundBrush}"
+                   TextTrimming="CharacterEllipsis" />
+      </Border>
+    </Grid>
+  </Grid>
+</UserControl>

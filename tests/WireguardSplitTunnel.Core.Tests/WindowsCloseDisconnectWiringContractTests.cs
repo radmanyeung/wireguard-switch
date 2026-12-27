@@ -169,17 +169,20 @@ public sealed class WindowsCloseDisconnectWiringContractTests
             "private async void OnWindowClosing",
             "private void ResumeWindowCloseAfterConfigCheck");
 
-        closing.Should().Contain("MessageBoxButton.YesNoCancel");
-        closing.Should().Contain("MessageBoxResult.Cancel");
+        closing.Should().Contain("AvaloniaModalDialog.ShowYesNoCancelAsync");
+        var modalSource = File.ReadAllText(Path.Combine(
+            FindRepositoryRoot(),
+            "src", "WireguardSplitTunnel.UI", "Dialogs", "AvaloniaModalDialog.cs"));
+        modalSource.Should().Contain("(ModalDialogResult.Cancel, \"Cancel\", true, true)");
         closing.Should().Contain("normal networking was not restored");
         closing.Should().Contain("Unresolved WireGuard services:");
-        closing.Should().Contain("MessageBoxResult.Yes");
-        closing.Should().Contain("MessageBoxResult.No");
+        closing.Should().Contain("ModalDialogResult.Yes");
+        closing.Should().Contain("ModalDialogResult.No");
         closing.Should().Contain("Close anyway without restoring normal networking?");
         closing.Should().Contain("WireGuard may still route traffic");
         closing.Should().Contain("no staged update installs");
         closing.Should().Contain("cleanup is not marked successful");
-        closing.Should().Contain("MessageBoxButton.YesNo");
+        closing.Should().Contain("AvaloniaModalDialog.ConfirmYesNoDefaultNoAsync");
         closing.Should().Contain("applicationCloseAttemptLifecycle.RunAsync(");
         closing.Should().Contain("() => applicationCloseOrchestrator = CreateApplicationCloseOrchestrator()");
         closing.Should().Contain("closeIntentTracker,");
@@ -189,11 +192,11 @@ public sealed class WindowsCloseDisconnectWiringContractTests
             "if (closeIntentTracker.Current != ApplicationCloseIntent.UserOrApplicationClose)",
             "var serviceNames = FormatCloseDisconnectServiceNames");
         nonUserTransition.Should().Contain("continue;");
-        nonUserTransition.Should().NotContain("MessageBox.Show");
+        nonUserTransition.Should().NotContain("AvaloniaModalDialog.");
 
         var forceClose = ExtractBetween(
             source,
-            "if (closeAnyway == MessageBoxResult.Yes)",
+            "if (closeAnyway)",
             "// Cancel and a declined second warning release only after every dialog");
         forceClose.Should().Contain("FinishWindowClose();");
         forceClose.Should().NotContain("DisconnectAsync(");

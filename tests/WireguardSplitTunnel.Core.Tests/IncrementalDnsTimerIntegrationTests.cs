@@ -28,13 +28,6 @@ public sealed class IncrementalDnsTimerIntegrationTests
         source.Should().Contain(
             "if (!result.StateChanged && !incrementalDomainStateSavePending)");
 
-        var stopMonitorMethod = ExtractBetween(
-            source,
-            "private void StopNetworkMonitor()",
-            "private async void OnMonitorTimerTick");
-        stopMonitorMethod.Should().NotContain("dnsCacheLearningTimer");
-        stopMonitorMethod.Should().NotContain("dnsCacheLearningCts");
-
         var closingMethod = ExtractBetween(
             source,
             "private async void OnWindowClosing",
@@ -45,8 +38,6 @@ public sealed class IncrementalDnsTimerIntegrationTests
             "applicationCloseAttemptLifecycle.RunAsync(");
         closingMethod.Should().Contain(
             "applicationCloseOrchestrator = CreateApplicationCloseOrchestrator()");
-        // The diagnostic delay never abandons cleanup: the handler always joins
-        // the actual attempt and only a successful result can authorize closing.
         closingMethod.Should().Contain("Task.WhenAny(");
         closingMethod.Should().NotContain(
             "DomainRouteOperationSerializer.RunAsync");
@@ -55,7 +46,7 @@ public sealed class IncrementalDnsTimerIntegrationTests
             source,
             "private async Task<bool> RenewDomainRoutesLockedAsync",
             "private async Task WaitForDomainRenewIdleAsync");
-        lockedRenewMethod.Should().Contain("if (isWindowClosing)");
+        lockedRenewMethod.Should().Contain("if (isWindowClosing");
     }
 
     [Fact]
@@ -68,20 +59,12 @@ public sealed class IncrementalDnsTimerIntegrationTests
         {
             ExtractBetween(
                 source,
-                "private async void OnLoadTempClicked",
-                "private async void OnAddDomainRuleClicked"),
+                "public async Task<PlatformOperationOutcome> ApplyPendingSplitRoutesAsync",
+                "public Task<PlatformOperationOutcome> ForceRepairNetworkAsync"),
             ExtractBetween(
                 source,
-                "private async void OnToggleDomainEnabledClicked",
-                "private async void OnDeleteDomainRuleClicked"),
-            ExtractBetween(
-                source,
-                "private async void OnDeleteDomainRuleClicked",
-                "private void OnViewDomainIpsClicked"),
-            ExtractBetween(
-                source,
-                "private async void OnRollbackClicked",
-                "private void OnAddSoftwareRuleClicked")
+                "private async Task RollbackToAppliedStateAsync",
+                "private void TryEnableSelectedTunnel")
         };
 
         mutationMethods.Should().AllSatisfy(method =>
@@ -91,15 +74,10 @@ public sealed class IncrementalDnsTimerIntegrationTests
             method.Should().Contain("if (isWindowClosing)");
         });
 
-        var toggleMethod = mutationMethods[1];
-        toggleMethod.Should().Contain("var currentRule = state.DomainRules.FirstOrDefault");
-        toggleMethod.Should().Contain("!currentRule.Enabled");
-        toggleMethod.Should().NotContain("!selected.Enabled");
-
         var softwareApplyMethod = ExtractBetween(
             source,
             "private async Task ApplySoftwarePoliciesAsync",
-            "private async void OnApplySoftwareClicked");
+            "private RoutingCompatibility EvaluateRoutingCompatibility");
         softwareApplyMethod.Should().Contain("softwareApplyCoordinator.RunAsync(");
         softwareApplyMethod.Should().Contain("CanApplySoftwarePolicies,");
         source.Should().Contain(

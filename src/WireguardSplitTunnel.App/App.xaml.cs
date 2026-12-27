@@ -1,15 +1,18 @@
-using System;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
-using System.Linq;
 using System.Security.AccessControl;
 using System.Security.Principal;
-using System.Windows;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Markup.Xaml;
+using Avalonia.Threading;
+using WireguardSplitTunnel.App.Services;
 using WireguardSplitTunnel.Core.Models;
 using WireguardSplitTunnel.Core.Services;
 using WireguardSplitTunnel.Core.Updates;
-using WireguardSplitTunnel.App.Services;
+using WireguardSplitTunnel.UI.Controls;
 using WireguardSplitTunnel.WindowsUpdate.Validation;
 
 namespace WireguardSplitTunnel.App;
@@ -21,27 +24,33 @@ public partial class App : Application
     private EventWaitHandle? installerMaintenanceEvent;
     private RegisteredWaitHandle? installerMaintenanceWait;
     private EventWaitHandle? installCommitEvent;
+    private SharedTrayMenuController? trayController;
 
-    public App()
+    public override void Initialize() => AvaloniaXamlLoader.Load(this);
+
+    public override void OnFrameworkInitializationCompleted()
     {
-        ShutdownMode = ShutdownMode.OnMainWindowClose;
+        if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
+        {
+            InitializeDesktopStartup(desktop);
+        }
+
+        base.OnFrameworkInitializationCompleted();
     }
 
-    protected override void OnStartup(StartupEventArgs e)
+    private void InitializeDesktopStartup(IClassicDesktopStyleApplicationLifetime desktop)
     {
-        base.OnStartup(e);
+        desktop.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+        var args = desktop.Args ?? [];
 
         var requireAdmin = ShouldRequireAdministratorForCurrentMode();
         var isAdmin = IsRunningAsAdministrator();
-        var elevatedLaunchRequested = e.Args.Any(arg =>
+        var elevatedLaunchRequested = args.Any(arg =>
             string.Equals(arg, "--elevated-launch", StringComparison.OrdinalIgnoreCase));
-        var runPostInstallSelfTest = e.Args.Any(arg =>
+        var runPostInstallSelfTest = args.Any(arg =>
             string.Equals(arg, "--post-install-self-test", StringComparison.OrdinalIgnoreCase));
-        var updateHealthContext =
-            TryReadUpdateHealthContext(e.Args);
-        InstallStartupHandshake.TryParse(
-            e.Args,
-            out var installStartupHandshake);
+        var updateHealthContext = TryReadUpdateHealthContext(args);
+        InstallStartupHandshake.TryParse(args, out var installStartupHandshake);
         if (installStartupHandshake is not null)
         {
             installCommitEvent = TryCreateProtectedInstallerEvent(
@@ -54,30 +63,26 @@ public partial class App : Application
             + $"elevatedArg={elevatedLaunchRequested}, "
             + $"selfTestArg={runPostInstallSelfTest}, "
             + $"healthContext={updateHealthContext is not null}, "
-            + $"hasArguments={e.Args.Length > 0}");
+            + $"hasArguments={args.Length > 0}");
 
         if (requireAdmin && !isAdmin)
         {
             using var autoElevationLease =
                 IsCurrentExecutableEligibleForAutoElevation();
-            var autoElevationEligible =
-                autoElevationLease is not null;
+            var autoElevationEligible = autoElevationLease is not null;
             WriteBootstrapLog(
                 $"Auto-elevation eligibility={autoElevationEligible}.");
             if (!autoElevationEligible)
             {
                 WriteBootstrapLog(
                     "Auto-elevation refused for an unprotected executable.");
-                MessageBox.Show(
-                    "This copy cannot be auto-elevated. Install it with install.cmd, then start the protected installed copy, or explicitly run a trusted developer build as administrator.",
-                    "Wireguard Split Tunnel",
-                    MessageBoxButton.OK,
-                    MessageBoxImage.Warning);
+                WriteBootstrapLog(
+                    "Install it with install.cmd, then start the protected installed copy, or explicitly run a trusted developer build as administrator.");
             }
             else if (!elevatedLaunchRequested)
             {
                 var relaunched = TryRelaunchAsAdministrator(
-                    e.Args,
+                    args,
                     autoElevationLease!);
                 WriteBootstrapLog(
                     $"Auto-elevation attempted. relaunched={relaunched}");
@@ -85,7 +90,7 @@ public partial class App : Application
                 if (relaunched)
                 {
                     closeIntentTracker.RecordElevationHandoff();
-                    Shutdown();
+                    desktop.Shutdown();
                     return;
                 }
             }
@@ -98,9 +103,8 @@ public partial class App : Application
         WindowsUpdateCompositionRoot? updates = null;
         try
         {
-            updates =
-                WindowsUpdateCompositionRoot.CreateProduction(
-                    runPostInstallSelfTest);
+            updates = WindowsUpdateCompositionRoot.CreateProduction(
+                runPostInstallSelfTest);
         }
         catch (Exception)
         {
@@ -113,30 +117,39 @@ public partial class App : Application
             closeIntentTracker,
             updateCloseParticipant: updates,
             windowsUpdate: updates,
-            updateStartupHealthContext:
-                updateHealthContext,
-            installStartupHandshake:
-                installStartupHandshake,
-            installCommitEvent:
-                installCommitEvent);
-        MainWindow = window;
+            updateStartupHealthContext: updateHealthContext,
+            installStartupHandshake: installStartupHandshake,
+            installCommitEvent: installCommitEvent);
+        window.AttachDesktopLifetime(desktop);
+        desktop.MainWindow = window;
+        Win32SessionEndingWatcher.Attach(window, OnSessionEnding);
+        trayController = new SharedTrayMenuController(this, window.ViewModel);
+
+        desktop.ShutdownRequested += (_, e) =>
+        {
+            if (!window.IsReadyToCloseWithoutRestore)
+            {
+                e.Cancel = true;
+                window.RequestExplicitQuitAndShutdown();
+            }
+        };
+
+        desktop.Exit += (_, _) =>
+        {
+            trayController?.Dispose();
+            trayController = null;
+            installerMaintenanceWait?.Unregister(null);
+            installerMaintenanceEvent?.Dispose();
+            installCommitEvent?.Dispose();
+        };
+
         window.Show();
         StartInstallerMaintenanceChannel(window);
     }
 
-    protected override void OnSessionEnding(
-        SessionEndingCancelEventArgs e)
+    private void OnSessionEnding()
     {
         closeIntentTracker.RecordSessionEnding();
-        base.OnSessionEnding(e);
-    }
-
-    protected override void OnExit(ExitEventArgs e)
-    {
-        installerMaintenanceWait?.Unregister(null);
-        installerMaintenanceEvent?.Dispose();
-        installCommitEvent?.Dispose();
-        base.OnExit(e);
     }
 
     private static EventWaitHandle? TryCreateProtectedInstallerEvent(
@@ -180,7 +193,7 @@ public partial class App : Application
         return null;
     }
 
-    private void StartInstallerMaintenanceChannel(Window window)
+    private void StartInstallerMaintenanceChannel(MainWindow window)
     {
         try
         {
@@ -206,10 +219,10 @@ public partial class App : Application
                     {
                         return;
                     }
-                    Dispatcher.BeginInvoke(() =>
+                    Dispatcher.UIThread.Post(() =>
                     {
                         closeIntentTracker.ResolveInstallerMaintenance();
-                        window.Close();
+                        window.RequestSystemOrMaintenanceClose();
                     });
                 },
                 null,
@@ -230,9 +243,7 @@ public partial class App : Application
         string? transactionValue = null;
         string? versionValue = null;
         var invalid = false;
-        for (var index = 0;
-             index < arguments.Count;
-             index++)
+        for (var index = 0; index < arguments.Count; index++)
         {
             var argument = arguments[index];
             if (argument is not (
@@ -274,22 +285,14 @@ public partial class App : Application
         if (invalid
             || transactionValue is null
             || versionValue is null
-            || transactionValue
-                != transactionValue.ToLowerInvariant()
-            || !Guid.TryParseExact(
-                transactionValue,
-                "N",
-                out var transactionId)
-            || !SemanticVersion.TryParseNormalized(
-                versionValue,
-                out var version))
+            || transactionValue != transactionValue.ToLowerInvariant()
+            || !Guid.TryParseExact(transactionValue, "N", out var transactionId)
+            || !SemanticVersion.TryParseNormalized(versionValue, out var version))
         {
             return null;
         }
 
-        return new UpdateStartupHealthContext(
-            transactionId,
-            version);
+        return new UpdateStartupHealthContext(transactionId, version);
     }
 
     private static InstalledReleaseLaunchLease?
@@ -299,8 +302,7 @@ public partial class App : Application
         {
             var locator = new InstalledReleaseLocator();
             var location = locator.Locate(Environment.ProcessPath);
-            if (location.Status
-                != InstalledReleaseLocatorStatus.Available)
+            if (location.Status != InstalledReleaseLocatorStatus.Available)
             {
                 return null;
             }
@@ -314,8 +316,7 @@ public partial class App : Application
                 return null;
             }
 
-            return locator.AcquireLaunchLease(
-                Environment.ProcessPath);
+            return locator.AcquireLaunchLease(Environment.ProcessPath);
         }
         catch (Exception)
         {
@@ -412,11 +413,8 @@ internal static class AppAutoElevationRelaunch
                 var startInfo = new ProcessStartInfo
                 {
                     FileName = applicationPath,
-                    WorkingDirectory =
-                        Path.GetDirectoryName(applicationPath)!,
-                    Arguments = string.Join(
-                        " ",
-                        forwardedArgs.Select(QuoteArgument)),
+                    WorkingDirectory = Path.GetDirectoryName(applicationPath)!,
+                    Arguments = string.Join(" ", forwardedArgs.Select(QuoteArgument)),
                     UseShellExecute = true,
                     Verb = "runas"
                 };
@@ -474,8 +472,7 @@ internal static class AppAutoElevationPolicy
                 return false;
             }
 
-            using var lease = locator.AcquireLaunchLease(
-                executablePath);
+            using var lease = locator.AcquireLaunchLease(executablePath);
             return lease is not null;
         }
         catch (Exception)
@@ -489,19 +486,15 @@ internal static class AppAutoElevationPolicy
         string? programFiles)
     {
         if (string.IsNullOrWhiteSpace(programFiles)
-            || location.Status
-                != InstalledReleaseLocatorStatus.Available
+            || location.Status != InstalledReleaseLocatorStatus.Available
             || location.InstallationRoot is null)
         {
             return false;
         }
 
         var protectedRoot = Path.GetFullPath(
-            Path.Combine(
-                programFiles,
-                "WireguardSplitTunnel"));
-        var locatedRoot = Path.GetFullPath(
-            location.InstallationRoot);
+            Path.Combine(programFiles, "WireguardSplitTunnel"));
+        var locatedRoot = Path.GetFullPath(location.InstallationRoot);
         return string.Equals(
             Path.TrimEndingDirectorySeparator(locatedRoot),
             Path.TrimEndingDirectorySeparator(protectedRoot),

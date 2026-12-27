@@ -1,4 +1,5 @@
 using System.Text.Json;
+using WireguardSplitTunnel.Core.Localization;
 using WireguardSplitTunnel.Core.Models;
 
 namespace WireguardSplitTunnel.Core.Services;
@@ -123,7 +124,14 @@ public sealed class StateStore
             DomainGlobalDefaultMode = domainMode,
             SoftwareGlobalDefaultMode = softwareMode,
             RestoreNormalRoutingOnExit = state.RestoreNormalRoutingOnExit,
-            RawTunnelDnsCleanupDebt = rawDnsDebt
+            RawTunnelDnsCleanupDebt = rawDnsDebt,
+            EnabledAiServiceIds = (state.EnabledAiServiceIds ?? [])
+                .Where(id => !string.IsNullOrWhiteSpace(id))
+                .Select(id => id.Trim().ToLowerInvariant())
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList(),
+            CustomDomainRules = state.CustomDomainRules ?? [],
+            UiLanguage = LocalizationCatalog.NormalizeLanguageCode(state.UiLanguage)
         };
     }
 

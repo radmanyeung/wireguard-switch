@@ -1,0 +1,83 @@
+<Styles xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <Styles.Resources>
+    <ResourceDictionary>
+      <ResourceDictionary.ThemeDictionaries>
+        <ResourceDictionary x:Key="Light">
+          <SolidColorBrush x:Key="AppWindowBackgroundBrush" Color="#F3F5F8" />
+          <SolidColorBrush x:Key="SidebarBackgroundBrush" Color="#EBEEF3" />
+          <SolidColorBrush x:Key="CardBackgroundBrush" Color="#FFFFFF" />
+          <SolidColorBrush x:Key="CardSoftBackgroundBrush" Color="#F8FAFC" />
+          <SolidColorBrush x:Key="CardBorderBrush" Color="#DCE2EA" />
+          <SolidColorBrush x:Key="MutedForegroundBrush" Color="#5F6B7A" />
+          <SolidColorBrush x:Key="PrimaryAccentBrush" Color="#0F766E" />
+          <SolidColorBrush x:Key="PrimaryTintBrush" Color="#E6F4F2" />
+          <SolidColorBrush x:Key="SuccessTextBrush" Color="#047857" />
+          <SolidColorBrush x:Key="SuccessTintBrush" Color="#ECFDF5" />
+          <SolidColorBrush x:Key="WarningTextBrush" Color="#B45309" />
+          <SolidColorBrush x:Key="WarningTintBrush" Color="#FFFBEB" />
+          <SolidColorBrush x:Key="ErrorTextBrush" Color="#B91C1C" />
+          <SolidColorBrush x:Key="ErrorTintBrush" Color="#FEF2F2" />
+        </ResourceDictionary>
+        <ResourceDictionary x:Key="Dark">
+          <SolidColorBrush x:Key="AppWindowBackgroundBrush" Color="#111317" />
+          <SolidColorBrush x:Key="SidebarBackgroundBrush" Color="#181B21" />
+          <SolidColorBrush x:Key="CardBackgroundBrush" Color="#1E222A" />
+          <SolidColorBrush x:Key="CardSoftBackgroundBrush" Color="#252A34" />
+          <SolidColorBrush x:Key="CardBorderBrush" Color="#313845" />
+          <SolidColorBrush x:Key="MutedForegroundBrush" Color="#9BA4B5" />
+          <SolidColorBrush x:Key="PrimaryAccentBrush" Color="#2DD4BF" />
+          <SolidColorBrush x:Key="PrimaryTintBrush" Color="#153230" />
+          <SolidColorBrush x:Key="SuccessTextBrush" Color="#34D399" />
+          <SolidColorBrush x:Key="SuccessTintBrush" Color="#102920" />
+          <SolidColorBrush x:Key="WarningTextBrush" Color="#FBBF24" />
+          <SolidColorBrush x:Key="WarningTintBrush" Color="#2E2311" />
+          <SolidColorBrush x:Key="ErrorTextBrush" Color="#F87171" />
+          <SolidColorBrush x:Key="ErrorTintBrush" Color="#311618" />
+        </ResourceDictionary>
+      </ResourceDictionary.ThemeDictionaries>
+    </ResourceDictionary>
+  </Styles.Resources>
+
+  <Style Selector="Border.card">
+    <Setter Property="Background" Value="{DynamicResource CardBackgroundBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource CardBorderBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="12" />
+    <Setter Property="Padding" Value="16" />
+  </Style>
+
+  <Style Selector="Border.card-soft">
+    <Setter Property="Background" Value="{DynamicResource CardSoftBackgroundBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource CardBorderBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="8" />
+    <Setter Property="Padding" Value="10" />
+  </Style>
+
+  <Style Selector="Border.pill">
+    <Setter Property="CornerRadius" Value="999" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="Padding" Value="8,2" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+  </Style>
+
+  <Style Selector="Button.nav-btn">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="CornerRadius" Value="8" />
+    <Setter Property="Padding" Value="12,8" />
+    <Setter Property="HorizontalAlignment" Value="Stretch" />
+    <Setter Property="HorizontalContentAlignment" Value="Left" />
+    <Setter Property="FontWeight" Value="Medium" />
+    <Setter Property="FontSize" Value="13" />
+  </Style>
+
+  <Style Selector="Button.nav-btn.active">
+    <Setter Property="Background" Value="{DynamicResource PrimaryTintBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource PrimaryAccentBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource PrimaryAccentBrush}" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+  </Style>
+</Styles>

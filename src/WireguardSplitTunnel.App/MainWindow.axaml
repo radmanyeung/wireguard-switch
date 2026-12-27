@@ -1,0 +1,11 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ui="using:WireguardSplitTunnel.UI.Views"
+        xmlns:vm="using:WireguardSplitTunnel.UI.ViewModels"
+        x:Class="WireguardSplitTunnel.App.MainWindow"
+        x:DataType="vm:MainShellViewModel"
+        Title="WireGuard Switch"
+        Width="1060" Height="740"
+        MinWidth="760" MinHeight="560">
+  <ui:MainShellView />
+</Window>

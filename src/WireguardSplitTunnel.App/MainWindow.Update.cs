@@ -1,6 +1,8 @@
-using System.Windows;
+using Avalonia.Threading;
 using WireguardSplitTunnel.App.Services;
+using WireguardSplitTunnel.Core.Models;
 using WireguardSplitTunnel.Core.Updates;
+using WireguardSplitTunnel.UI.Abstractions;
 using WireguardSplitTunnel.WindowsUpdate.Staging;
 
 namespace WireguardSplitTunnel.App;
@@ -15,52 +17,50 @@ public partial class MainWindow
     private bool updateStartupCompleted;
     private bool updateStatusIsBusy;
     private bool updateEventsDetached;
+    private bool updateControlInteractive;
+    private bool checkButtonEnabled;
+    private string updateBadgeText = "v0.3.0";
+    private string updateStatusText = "Automatic update checks will start after routing is ready";
 
     private void InitializeWindowsUpdate()
     {
-        AutoUpdateEnabledCheckBox.IsChecked =
-            state.AutoUpdateEnabled;
         if (windowsUpdate is null)
         {
-            AutoUpdateEnabledCheckBox.IsEnabled = false;
-            CheckForUpdatesButton.IsEnabled = false;
-            UpdateStatusTextBlock.Text =
-                "Automatic updates are unavailable in this run";
+            updateControlInteractive = false;
+            checkButtonEnabled = false;
+            updateBadgeText = "Unavailable";
+            updateStatusText = "Automatic updates are unavailable in this run";
             return;
         }
 
-        windowsUpdate.ConfigureAutomaticEnabled(
-            state.AutoUpdateEnabled);
-        AutoUpdateEnabledCheckBox.IsEnabled = false;
-        CheckForUpdatesButton.IsEnabled = false;
-        if (runPostInstallSelfTestOnLoad
-            || windowsUpdate.IsPostInstallSelfTest)
+        windowsUpdate.ConfigureAutomaticEnabled(state.AutoUpdateEnabled);
+        updateControlInteractive = false;
+        checkButtonEnabled = false;
+        if (runPostInstallSelfTestOnLoad || windowsUpdate.IsPostInstallSelfTest)
         {
-            AutoUpdateEnabledCheckBox.IsEnabled = false;
-            CheckForUpdatesButton.IsEnabled = false;
-            UpdateStatusTextBlock.Text =
-                "Update work is disabled during post-install self test";
+            updateBadgeText = "Self-test";
+            updateStatusText = "Update work is disabled during post-install self test";
             return;
         }
 
-        windowsUpdate.StatusChanged +=
-            OnWindowsUpdateStatusChanged;
-        AutoUpdateEnabledCheckBox.Checked +=
-            OnAutoUpdateEnabledChanged;
-        AutoUpdateEnabledCheckBox.Unchecked +=
-            OnAutoUpdateEnabledChanged;
-        CheckForUpdatesButton.Click +=
-            OnCheckForUpdatesClicked;
-        UpdateStatusTextBlock.Text =
-            state.AutoUpdateEnabled
-                ? "Automatic update checks will start after routing is ready"
-                : "Automatic update checks are disabled";
+        windowsUpdate.StatusChanged += OnWindowsUpdateStatusChanged;
+        updateBadgeText = state.AutoUpdateEnabled ? "Auto" : "Manual";
+        updateStatusText = state.AutoUpdateEnabled
+            ? "Automatic update checks will start after routing is ready"
+            : "Automatic update checks are disabled";
     }
 
     private void LoadWindowsUpdateSettingsToUi()
     {
-        AutoUpdateEnabledCheckBox.IsChecked =
-            state.AutoUpdateEnabled;
+        suppressSettingsEvents = true;
+        try
+        {
+            RaiseExternalStateChanged();
+        }
+        finally
+        {
+            suppressSettingsEvents = false;
+        }
     }
 
     private async Task RunWindowsUpdateStartupAsync(
@@ -71,8 +71,7 @@ public partial class MainWindow
             return;
         }
 
-        windowsUpdate.ConfigureAutomaticEnabled(
-            state.AutoUpdateEnabled);
+        windowsUpdate.ConfigureAutomaticEnabled(state.AutoUpdateEnabled);
         updateStartupOrchestrator ??=
             new ApplicationUpdateStartupOrchestrator(
                 windowsUpdate,
@@ -93,31 +92,21 @@ public partial class MainWindow
             + $"checksStarted={result.ChecksStarted}.");
         updateStartupCompleted =
             !isWindowClosing
-            && (result.Outcome
-                    == ApplicationUpdateStartupOutcome
-                        .ChecksStarted
-                || result.Outcome
-                    == ApplicationUpdateStartupOutcome
-                        .RecoverableFailure
-                && result.Failure
-                    == ApplicationUpdateStartupFailure
-                        .StartChecks);
+            && (result.Outcome == ApplicationUpdateStartupOutcome.ChecksStarted
+                || result.Outcome == ApplicationUpdateStartupOutcome.RecoverableFailure
+                && result.Failure == ApplicationUpdateStartupFailure.StartChecks);
         ApplyWindowsUpdateControlAvailability();
-        if (result.Outcome
-                == ApplicationUpdateStartupOutcome
-                    .RecoverableFailure
+        if (result.Outcome == ApplicationUpdateStartupOutcome.RecoverableFailure
             && !isWindowClosing)
         {
-            UpdateStatusTextBlock.Text =
-                updateStartupCompleted
-                    ? "Update startup failed; retry with Check now"
-                    : "Update startup safety check failed; restart the application";
+            updateStatusText = updateStartupCompleted
+                ? "Update startup failed; retry with Check now"
+                : "Update startup safety check failed; restart the application";
+            RaiseExternalStateChanged();
         }
     }
 
-    private async void OnAutoUpdateEnabledChanged(
-        object sender,
-        RoutedEventArgs e)
+    private async Task SetAutoUpdatePreferenceAsync(bool enabled)
     {
         if (suppressSettingsEvents
             || !updateStartupCompleted
@@ -128,21 +117,14 @@ public partial class MainWindow
             return;
         }
 
-        var enabled =
-            AutoUpdateEnabledCheckBox.IsChecked == true;
         var prior = state;
         if (prior.AutoUpdateEnabled == enabled)
         {
             return;
         }
 
-        var operation =
-            windowsUpdate.BeginAutomaticEnabledChange();
-
-        var updated = prior with
-        {
-            AutoUpdateEnabled = enabled
-        };
+        var operation = windowsUpdate.BeginAutomaticEnabledChange();
+        var updated = prior with { AutoUpdateEnabled = enabled };
         try
         {
             stateStore.Save(updated);
@@ -150,14 +132,11 @@ public partial class MainWindow
         }
         catch (Exception ex)
         {
-            logger.Error(
-                "Saving automatic update preference failed.",
-                ex);
+            logger.Error("Saving automatic update preference failed.", ex);
             if (operation.IsLatest)
             {
                 RestoreAutomaticUpdatePreference(prior);
-                UpdateStatusTextBlock.Text =
-                    "Could not save the update preference";
+                updateStatusText = "Could not save the update preference";
             }
 
             try
@@ -173,14 +152,15 @@ public partial class MainWindow
                     "Reconciling the unsaved automatic update preference failed.",
                     reconcileException);
             }
+
             if (operation.IsLatest)
             {
-                updateStatusIsBusy =
-                    windowsUpdate.LatestRuntimeStatusIsBusy;
+                updateStatusIsBusy = windowsUpdate.LatestRuntimeStatusIsBusy;
                 ApplyWindowsUpdateControlAvailability();
-                UpdateStatusTextBlock.Text =
-                    "Could not save the update preference";
+                updateStatusText = "Could not save the update preference";
+                RaiseExternalStateChanged();
             }
+
             return;
         }
 
@@ -192,9 +172,9 @@ public partial class MainWindow
                 CancellationToken.None);
             if (operation.IsLatest)
             {
-                updateStatusIsBusy =
-                    windowsUpdate.LatestRuntimeStatusIsBusy;
-                UpdateStatusTextBlock.Text = enabled
+                updateStatusIsBusy = windowsUpdate.LatestRuntimeStatusIsBusy;
+                updateBadgeText = enabled ? "Auto" : "Manual";
+                updateStatusText = enabled
                     ? "Automatic update checks are enabled"
                     : "Automatic update checks are disabled";
                 ApplyWindowsUpdateControlAvailability();
@@ -202,9 +182,7 @@ public partial class MainWindow
         }
         catch (Exception ex)
         {
-            logger.Error(
-                "Applying automatic update preference failed.",
-                ex);
+            logger.Error("Applying automatic update preference failed.", ex);
             if (!operation.IsLatest)
             {
                 return;
@@ -212,12 +190,10 @@ public partial class MainWindow
 
             if (!enabled)
             {
-                // Persisted false is authoritative. Never turn the UI or
-                // coordinator authorization back on after cleanup failure.
                 state = updated;
-                SetAutomaticUpdateCheckBox(false);
-                UpdateStatusTextBlock.Text =
-                    "Automatic updates are disabled; cleanup will retry later";
+                updateBadgeText = "Manual";
+                updateStatusText = "Automatic updates are disabled; cleanup will retry later";
+                RaiseExternalStateChanged();
                 return;
             }
 
@@ -228,20 +204,16 @@ public partial class MainWindow
             }
             catch (Exception rollbackException)
             {
-                logger.Error(
-                    "Rolling back automatic update preference failed.",
-                    rollbackException);
+                logger.Error("Rolling back automatic update preference failed.", rollbackException);
             }
 
             RestoreAutomaticUpdatePreference(prior);
-            UpdateStatusTextBlock.Text =
-                "Could not enable automatic updates";
+            updateStatusText = "Could not enable automatic updates";
+            RaiseExternalStateChanged();
         }
     }
 
-    private async void OnCheckForUpdatesClicked(
-        object sender,
-        RoutedEventArgs e)
+    private async Task CheckForUpdatesInternalAsync()
     {
         if (isWindowClosing
             || !updateStartupCompleted
@@ -251,17 +223,16 @@ public partial class MainWindow
             return;
         }
 
-        CheckForUpdatesButton.IsEnabled = false;
+        checkButtonEnabled = false;
+        RaiseExternalStateChanged();
         try
         {
-            await windowsUpdate.CheckNowAsync(
-                CancellationToken.None);
+            await windowsUpdate.CheckNowAsync(CancellationToken.None);
         }
         catch (Exception ex)
         {
             logger.Error("Manual update check failed.", ex);
-            UpdateStatusTextBlock.Text =
-                "Update check failed; try again";
+            updateStatusText = "Update check failed; try again";
         }
         finally
         {
@@ -273,55 +244,42 @@ public partial class MainWindow
         object? sender,
         StampedWindowsUpdateStatus update)
     {
-        if (!Dispatcher.CheckAccess())
+        if (!Dispatcher.UIThread.CheckAccess())
         {
-            _ = Dispatcher.BeginInvoke(
-                () => ApplyWindowsUpdateStatus(
-                    update.Status,
-                    update.GenerationStamp));
+            Dispatcher.UIThread.Post(() =>
+                ApplyWindowsUpdateStatus(update.Status, update.GenerationStamp));
             return;
         }
 
-        ApplyWindowsUpdateStatus(
-            update.Status,
-            update.GenerationStamp);
+        ApplyWindowsUpdateStatus(update.Status, update.GenerationStamp);
     }
 
     private void ApplyWindowsUpdateStatus(
         WindowsUpdateStatus status,
         LatestOperationStatusGate.Stamp generationStamp)
     {
-        if (isWindowClosing
-            || updateEventsDetached
-            || !generationStamp.IsLatest)
+        if (isWindowClosing || updateEventsDetached || !generationStamp.IsLatest)
         {
             return;
         }
 
         updateStatusIsBusy = status.IsBusy;
-        UpdateStatusTextBlock.Text = status.Message;
+        updateStatusText = status.Message;
         ApplyWindowsUpdateControlAvailability();
     }
 
     private void PrepareWindowsUpdateForClose()
     {
         updateStartupCompleted = false;
-        AutoUpdateEnabledCheckBox.IsEnabled = false;
-        CheckForUpdatesButton.IsEnabled = false;
+        updateControlInteractive = false;
+        checkButtonEnabled = false;
         if (windowsUpdate is null || updateEventsDetached)
         {
             return;
         }
 
         updateEventsDetached = true;
-        windowsUpdate.StatusChanged -=
-            OnWindowsUpdateStatusChanged;
-        AutoUpdateEnabledCheckBox.Checked -=
-            OnAutoUpdateEnabledChanged;
-        AutoUpdateEnabledCheckBox.Unchecked -=
-            OnAutoUpdateEnabledChanged;
-        CheckForUpdatesButton.Click -=
-            OnCheckForUpdatesClicked;
+        windowsUpdate.StatusChanged -= OnWindowsUpdateStatusChanged;
     }
 
     private void ApplyWindowsUpdateControlAvailability()
@@ -333,9 +291,9 @@ public partial class MainWindow
             && windowsUpdate is not null
             && !runPostInstallSelfTestOnLoad
             && !windowsUpdate.IsPostInstallSelfTest;
-        AutoUpdateEnabledCheckBox.IsEnabled = interactive;
-        CheckForUpdatesButton.IsEnabled =
-            interactive && !updateStatusIsBusy;
+        updateControlInteractive = interactive;
+        checkButtonEnabled = interactive && !updateStatusIsBusy;
+        RaiseExternalStateChanged();
     }
 
     private void DisposeWindowsUpdate()
@@ -345,24 +303,27 @@ public partial class MainWindow
         windowsUpdate = null;
     }
 
-    private void RestoreAutomaticUpdatePreference(
-        WireguardSplitTunnel.Core.Models.AppState prior)
-    {
-        state = prior;
-        SetAutomaticUpdateCheckBox(
-            prior.AutoUpdateEnabled);
-    }
-
-    private void SetAutomaticUpdateCheckBox(bool enabled)
+    private void RestoreAutomaticUpdatePreference(AppState prior)
     {
         suppressSettingsEvents = true;
         try
         {
-            AutoUpdateEnabledCheckBox.IsChecked = enabled;
+            state = prior;
+            RaiseExternalStateChanged();
         }
         finally
         {
             suppressSettingsEvents = false;
         }
     }
+
+    private PlatformUpdateUiState BuildPlatformUpdateUiState(AppState currentState) =>
+        new(
+            IsSupported: true,
+            IsAutoUpdateConfigurable: windowsUpdate is not null,
+            AutoUpdateEnabled: currentState.AutoUpdateEnabled,
+            IsInteractive: updateControlInteractive,
+            CheckButtonEnabled: checkButtonEnabled,
+            BadgeText: updateBadgeText,
+            StatusText: updateStatusText);
 }

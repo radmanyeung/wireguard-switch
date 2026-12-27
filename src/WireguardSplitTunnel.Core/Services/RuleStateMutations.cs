@@ -85,7 +85,9 @@ public static class RuleStateMutations
             LastKnownResolvedIpDetails = details,
             MacTunnelProfiles = state.MacTunnelProfiles.Select(profile => profile with { }).ToList(),
             MacSoftwareRules = state.MacSoftwareRules.Select(rule => rule with { }).ToList(),
-            MacDomainProfileAssignments = state.MacDomainProfileAssignments.Select(assignment => assignment with { }).ToList()
+            MacDomainProfileAssignments = state.MacDomainProfileAssignments.Select(assignment => assignment with { }).ToList(),
+            EnabledAiServiceIds = state.EnabledAiServiceIds.ToList(),
+            CustomDomainRules = state.CustomDomainRules.Select(rule => rule with { }).ToList()
         };
     }
 
@@ -93,6 +95,8 @@ public static class RuleStateMutations
         Clone(appliedSnapshot) with
         {
             AutoUpdateEnabled = currentState.AutoUpdateEnabled,
+            UiLanguage = currentState.UiLanguage,
+            CloseToTrayEnabled = currentState.CloseToTrayEnabled,
             SoftwareOwnedRoutes = currentState.SoftwareOwnedRoutes.ToList(),
             BypassRouteChanges = currentState.BypassRouteChanges.ToList(),
             LegacyBypassRoutesMigrated = currentState.LegacyBypassRoutesMigrated

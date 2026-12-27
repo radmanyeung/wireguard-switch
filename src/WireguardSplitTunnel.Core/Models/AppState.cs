@@ -1,3 +1,4 @@
+using WireguardSplitTunnel.Core.Localization;
 using WireguardSplitTunnel.Core.Services;
 namespace WireguardSplitTunnel.Core.Models;
 
@@ -32,7 +33,13 @@ public sealed record AppState(
     List<SoftwareLearnedDestinations>? SoftwareLearnedDestinations = null,
     List<SoftwareOwnedRoute>? SoftwareOwnedRoutes = null,
     List<BypassRouteChange>? BypassRouteChanges = null,
-    bool LegacyBypassRoutesMigrated = false)
+    bool LegacyBypassRoutesMigrated = false,
+    List<string>? EnabledAiServiceIds = null,
+    List<DomainRule>? CustomDomainRules = null,
+    bool IncludeGoogleAccountAuth = true,
+    string UiLanguage = "zh-Hant",
+    bool CloseToTrayEnabled = true,
+    bool AiSplitStateInitialized = false)
 {
     public List<BypassRouteChange> BypassRouteChanges { get; init; } = BypassRouteChanges ?? [];
     public List<SoftwareLearnedDestinations> SoftwareLearnedDestinations { get; init; } = SoftwareLearnedDestinations ?? [];
@@ -49,6 +56,12 @@ public sealed record AppState(
         MacDomainProfileAssignments ?? [];
 
     public List<string> CustomConfigDirectories { get; init; } = CustomConfigDirectories ?? [];
+
+    public List<string> EnabledAiServiceIds { get; init; } = EnabledAiServiceIds ?? [];
+
+    public List<DomainRule> CustomDomainRules { get; init; } = CustomDomainRules ?? [];
+
+    public string UiLanguage { get; init; } = LocalizationCatalog.NormalizeLanguageCode(UiLanguage);
 }
 
 public sealed record ManagedRouteEntry(
